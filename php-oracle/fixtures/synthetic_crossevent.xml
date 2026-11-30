@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ODM xmlns="http://www.cdisc.org/ns/odm/v1.3" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:redcap="https://projectredcap.org" ODMVersion="1.3.1" FileOID="000-00-0000" FileType="Snapshot" Description="Synthetic" AsOfDateTime="2026-01-01T00:00:00" CreationDateTime="2026-01-01T00:00:00" SourceSystem="REDCap" SourceSystemVersion="16.0.56">
+<Study OID="Project.SYNTH"><GlobalVariables><StudyName>Synthetic</StudyName><StudyDescription>Synthetic</StudyDescription><ProtocolName>Synthetic</ProtocolName><redcap:MissingDataCodes>NA, Not applicable
+NI, No information</redcap:MissingDataCodes><redcap:RepeatingInstrumentsAndEvents><redcap:RepeatingInstruments><redcap:RepeatingInstrument redcap:UniqueEventName="baseline_arm_1" redcap:RepeatInstrument="rp" redcap:CustomLabel=""/></redcap:RepeatingInstruments><redcap:RepeatingInstruments><redcap:RepeatingInstrument redcap:UniqueEventName="followup_arm_1" redcap:RepeatInstrument="rp" redcap:CustomLabel=""/></redcap:RepeatingInstruments></redcap:RepeatingInstrumentsAndEvents></GlobalVariables>
+<MetaDataVersion OID="Metadata.SYNTH" Name="Synthetic" redcap:RecordIdField="record_id"><Protocol>
+<StudyEventRef StudyEventOID="Event.baseline_arm_1" OrderNumber="1" Mandatory="No"/>
+<StudyEventRef StudyEventOID="Event.followup_arm_1" OrderNumber="2" Mandatory="No"/>
+</Protocol>
+<StudyEventDef OID="Event.baseline_arm_1" Name="Baseline" Type="Common" Repeating="No" redcap:EventName="Baseline" redcap:UniqueEventName="baseline_arm_1" redcap:ArmNum="1" redcap:ArmName="Arm 1" redcap:DayOffset="0" redcap:OffsetMin="0" redcap:OffsetMax="0">
+<FormRef FormOID="Form.demo" OrderNumber="1" Mandatory="No" redcap:FormName="demo"/>
+<FormRef FormOID="Form.rp" OrderNumber="2" Mandatory="No" redcap:FormName="rp"/>
+</StudyEventDef>
+<StudyEventDef OID="Event.followup_arm_1" Name="Followup" Type="Common" Repeating="No" redcap:EventName="Followup" redcap:UniqueEventName="followup_arm_1" redcap:ArmNum="1" redcap:ArmName="Arm 1" redcap:DayOffset="30" redcap:OffsetMin="0" redcap:OffsetMax="0">
+<FormRef FormOID="Form.demo" OrderNumber="1" Mandatory="No" redcap:FormName="demo"/>
+<FormRef FormOID="Form.rp" OrderNumber="2" Mandatory="No" redcap:FormName="rp"/>
+</StudyEventDef>
+<FormDef OID="Form.demo" Name="demo" Repeating="No" redcap:FormName="demo"><ItemGroupRef ItemGroupOID="demo.group" Mandatory="No"/></FormDef>
+<FormDef OID="Form.rp" Name="rp" Repeating="No" redcap:FormName="rp"><ItemGroupRef ItemGroupOID="rp.group" Mandatory="No"/></FormDef>
+<ItemGroupDef OID="demo.group" Name="demo" Repeating="No">
+<ItemRef ItemOID="record_id" Mandatory="No" redcap:Variable="record_id"/>
+<ItemRef ItemOID="a" Mandatory="No" redcap:Variable="a"/>
+<ItemRef ItemOID="pq_0" Mandatory="No" redcap:Variable="pq_0"/>
+<ItemRef ItemOID="pq_1" Mandatory="No" redcap:Variable="pq_1"/>
+<ItemRef ItemOID="pq_2" Mandatory="No" redcap:Variable="pq_2"/>
+<ItemRef ItemOID="pq_3" Mandatory="No" redcap:Variable="pq_3"/>
+<ItemRef ItemOID="pq_4" Mandatory="No" redcap:Variable="pq_4"/>
+<ItemRef ItemOID="pq_5" Mandatory="No" redcap:Variable="pq_5"/>
+<ItemRef ItemOID="pq_6" Mandatory="No" redcap:Variable="pq_6"/>
+<ItemRef ItemOID="pq_7" Mandatory="No" redcap:Variable="pq_7"/>
+</ItemGroupDef>
+<ItemGroupDef OID="rp.group" Name="rp" Repeating="No">
+<ItemRef ItemOID="rq" Mandatory="No" redcap:Variable="rq"/>
+<ItemRef ItemOID="rqn" Mandatory="No" redcap:Variable="rqn"/>
+<ItemRef ItemOID="pp_0" Mandatory="No" redcap:Variable="pp_0"/>
+<ItemRef ItemOID="pp_1" Mandatory="No" redcap:Variable="pp_1"/>
+<ItemRef ItemOID="pp_2" Mandatory="No" redcap:Variable="pp_2"/>
+<ItemRef ItemOID="pp_3" Mandatory="No" redcap:Variable="pp_3"/>
+<ItemRef ItemOID="pp_4" Mandatory="No" redcap:Variable="pp_4"/>
+<ItemRef ItemOID="pp_5" Mandatory="No" redcap:Variable="pp_5"/>
+<ItemRef ItemOID="pp_6" Mandatory="No" redcap:Variable="pp_6"/>
+<ItemRef ItemOID="pp_7" Mandatory="No" redcap:Variable="pp_7"/>
+<ItemRef ItemOID="pp_8" Mandatory="No" redcap:Variable="pp_8"/>
+<ItemRef ItemOID="pp_9" Mandatory="No" redcap:Variable="pp_9"/>
+<ItemRef ItemOID="pp_10" Mandatory="No" redcap:Variable="pp_10"/>
+<ItemRef ItemOID="pp_11" Mandatory="No" redcap:Variable="pp_11"/>
+</ItemGroupDef>
+<ItemDef OID="record_id" Name="record_id" DataType="text" Length="999" redcap:Variable="record_id" redcap:FieldType="text"><Question><TranslatedText>record_id</TranslatedText></Question></ItemDef>
+<ItemDef OID="a" Name="a" DataType="float" Length="999" redcap:Variable="a" redcap:FieldType="text" redcap:TextValidationType="number"><Question><TranslatedText>a</TranslatedText></Question></ItemDef>
+<ItemDef OID="pq_0" Name="pq_0" DataType="text" Length="999" redcap:Variable="pq_0" redcap:FieldType="text" redcap:BranchingLogic="[baseline_arm_1][rq][1]"><Question><TranslatedText>pq_0</TranslatedText></Question></ItemDef>
+<ItemDef OID="pq_1" Name="pq_1" DataType="text" Length="999" redcap:Variable="pq_1" redcap:FieldType="text" redcap:BranchingLogic="[baseline_arm_1][rq][1] = ''"><Question><TranslatedText>pq_1</TranslatedText></Question></ItemDef>
+<ItemDef OID="pq_2" Name="pq_2" DataType="text" Length="999" redcap:Variable="pq_2" redcap:FieldType="text" redcap:BranchingLogic="[followup_arm_1][rq][1]"><Question><TranslatedText>pq_2</TranslatedText></Question></ItemDef>
+<ItemDef OID="pq_3" Name="pq_3" DataType="text" Length="999" redcap:Variable="pq_3" redcap:FieldType="text" redcap:BranchingLogic="[followup_arm_1][rq][1] = ''"><Question><TranslatedText>pq_3</TranslatedText></Question></ItemDef>
+<ItemDef OID="pq_4" Name="pq_4" DataType="text" Length="999" redcap:Variable="pq_4" redcap:FieldType="text" redcap:BranchingLogic="[followup_arm_1][rq]"><Question><TranslatedText>pq_4</TranslatedText></Question></ItemDef>
+<ItemDef OID="pq_5" Name="pq_5" DataType="text" Length="999" redcap:Variable="pq_5" redcap:FieldType="text" redcap:BranchingLogic="[followup_arm_1][rq] = ''"><Question><TranslatedText>pq_5</TranslatedText></Question></ItemDef>
+<ItemDef OID="pq_6" Name="pq_6" DataType="text" Length="999" redcap:Variable="pq_6" redcap:FieldType="text" redcap:BranchingLogic="[followup_arm_1][rq][last-instance] = ''"><Question><TranslatedText>pq_6</TranslatedText></Question></ItemDef>
+<ItemDef OID="pq_7" Name="pq_7" DataType="text" Length="999" redcap:Variable="pq_7" redcap:FieldType="text" redcap:BranchingLogic="[followup_arm_1][rqn][1] + 1"><Question><TranslatedText>pq_7</TranslatedText></Question></ItemDef>
+<ItemDef OID="rq" Name="rq" DataType="text" Length="999" redcap:Variable="rq" redcap:FieldType="text"><Question><TranslatedText>rq</TranslatedText></Question></ItemDef>
+<ItemDef OID="rqn" Name="rqn" DataType="float" Length="999" redcap:Variable="rqn" redcap:FieldType="text" redcap:TextValidationType="number"><Question><TranslatedText>rqn</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_0" Name="pp_0" DataType="text" Length="999" redcap:Variable="pp_0" redcap:FieldType="text" redcap:BranchingLogic="[rq][1]"><Question><TranslatedText>pp_0</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_1" Name="pp_1" DataType="text" Length="999" redcap:Variable="pp_1" redcap:FieldType="text" redcap:BranchingLogic="[rq][1] = ''"><Question><TranslatedText>pp_1</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_2" Name="pp_2" DataType="text" Length="999" redcap:Variable="pp_2" redcap:FieldType="text" redcap:BranchingLogic="[rq]"><Question><TranslatedText>pp_2</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_3" Name="pp_3" DataType="text" Length="999" redcap:Variable="pp_3" redcap:FieldType="text" redcap:BranchingLogic="[rq] = ''"><Question><TranslatedText>pp_3</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_4" Name="pp_4" DataType="text" Length="999" redcap:Variable="pp_4" redcap:FieldType="text" redcap:BranchingLogic="[rq][last-instance] = ''"><Question><TranslatedText>pp_4</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_5" Name="pp_5" DataType="text" Length="999" redcap:Variable="pp_5" redcap:FieldType="text" redcap:BranchingLogic="[rqn][1] + 1"><Question><TranslatedText>pp_5</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_6" Name="pp_6" DataType="text" Length="999" redcap:Variable="pp_6" redcap:FieldType="text" redcap:BranchingLogic="[baseline_arm_1][rq][1]"><Question><TranslatedText>pp_6</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_7" Name="pp_7" DataType="text" Length="999" redcap:Variable="pp_7" redcap:FieldType="text" redcap:BranchingLogic="[baseline_arm_1][rq][1] = ''"><Question><TranslatedText>pp_7</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_8" Name="pp_8" DataType="text" Length="999" redcap:Variable="pp_8" redcap:FieldType="text" redcap:BranchingLogic="[followup_arm_1][rq][1]"><Question><TranslatedText>pp_8</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_9" Name="pp_9" DataType="text" Length="999" redcap:Variable="pp_9" redcap:FieldType="text" redcap:BranchingLogic="[followup_arm_1][rq][1] = ''"><Question><TranslatedText>pp_9</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_10" Name="pp_10" DataType="text" Length="999" redcap:Variable="pp_10" redcap:FieldType="text" redcap:BranchingLogic="[followup_arm_1][rq] = ''"><Question><TranslatedText>pp_10</TranslatedText></Question></ItemDef>
+<ItemDef OID="pp_11" Name="pp_11" DataType="text" Length="999" redcap:Variable="pp_11" redcap:FieldType="text" redcap:BranchingLogic="[followup_arm_1][rq][last-instance] = ''"><Question><TranslatedText>pp_11</TranslatedText></Question></ItemDef>
+</MetaDataVersion></Study></ODM>

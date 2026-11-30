@@ -1,13 +1,13 @@
 """Derived values: a calculated field, or a field with a top-level @DEFAULT, takes its value from its inputs when none is set.
 
-The TypeScript engine is the reference (test/derive.test.ts and the parity vectors); these check the same behaviours on the Python
-port directly. The chain is the public NHS number modulus-11 check, written from the algorithm with its own field names.
+The Python engine is checked here as examples; what REDCap itself does with calculations, defaults and clock fills is in
+redcap_vectors.json (test_redcap_vectors.py). The chain is the public NHS number modulus-11 check, written from the algorithm with its own field names.
 """
 
 import unittest
 
 from redcap_display import Engine
-from redcap_display.logic import piped_text_expression
+from redcap_display.logic import _piped_text_expression
 from redcap_display.visibility import top_level_default
 
 VALID = "9434765919"
@@ -16,7 +16,7 @@ WEIGHTED_SUM = " + ".join("(mid([nhs_copy],%d,1)*%d)" % (position, 11 - position
 
 
 def field(variable, form, branching="", annotation="", calc=""):
-    return {"variable": variable, "type": "calc" if calc else "text", "form": form, "branching": branching, "annotation": annotation, "calc": calc}
+    return {"variable": variable, "type": "calc" if calc else "text", "form": form, "branching": branching, "annotation": annotation, "calc": calc, "validation": "", "choices": []}
 
 
 def calculated(variable, form, calc):
@@ -46,7 +46,7 @@ FIELDS = [
 PROJECT = {
     "forms": [{"id": "f_reg"}, {"id": "f_cons"}, {"id": "f_later"}],
     "fields": FIELDS,
-    "formLogic": [],
+    "formLogic": [], "missingDataCodes": [],
     "events": [
         {"id": "registration", "label": "r", "arm": "1", "armName": "A", "forms": ["f_reg"]},
         {"id": "consent", "label": "c", "arm": "1", "armName": "A", "forms": ["f_cons"]},
@@ -103,19 +103,89 @@ class Helpers(unittest.TestCase):
     def test_top_level_default(self):
         self.assertEqual(top_level_default("@DEFAULT='abc'"), "abc")
         self.assertEqual(top_level_default('@DEFAULT="a b"'), "a b")
-        self.assertEqual(top_level_default("@DEFAULT=5 @HIDDEN"), "5")
-        self.assertEqual(top_level_default("@HIDDEN @default=''"), "")
+        self.assertIsNone(top_level_default("@DEFAULT=5 @HIDDEN"))  # REDCap takes quoted text only (getValueInQuotesActionTag)
+        self.assertIsNone(top_level_default("@HIDDEN @default='x'"))  # and the tag name in capitals
+        self.assertIsNone(top_level_default("@DEFAULT=''"))  # and not nothing
         self.assertIsNone(top_level_default("@IF([a]=1, @DEFAULT='x', @DEFAULT='y')"))
         self.assertIsNone(top_level_default("@DEFAULT_OTHER='x'"))
         self.assertEqual(top_level_default("@IF([a]=1, @HIDDEN) @DEFAULT='z'"), "z")
         self.assertIsNone(top_level_default(""))
 
     def test_piped_text_expression(self):
-        self.assertEqual(piped_text_expression("ID-[event][field]!"), 'concat("ID-", [event][field], "!")')
-        self.assertEqual(piped_text_expression("[a][b]"), "concat([a][b])")
-        self.assertEqual(piped_text_expression("plain"), 'concat("plain")')
-        self.assertEqual(piped_text_expression(""), "concat()")
-        self.assertEqual(piped_text_expression('say "hi" \\ [x]'), 'concat("say \\"hi\\" \\\\ ", [x])')
+        self.assertEqual(_piped_text_expression("ID-[event][field]!"), 'concat("ID-", [event][field], "!")')
+        self.assertEqual(_piped_text_expression("[a][b]"), "concat([a][b])")
+        self.assertEqual(_piped_text_expression("plain"), 'concat("plain")')
+        self.assertEqual(_piped_text_expression(""), "concat()")
+        self.assertEqual(_piped_text_expression('say "hi" \\ [x]'), 'concat("say \\"hi\\" \\\\ ", [x])')
+
+
+class DefaultInClassicProject(unittest.TestCase):
+    def test_a_form_with_data_is_not_filled(self):
+        engine = Engine({
+            "forms": [{"id": "f"}],
+            "fields": [
+                field("record_id", "f"),
+                field("other", "f", annotation="@READONLY"),   # an un-annotated text field is not data to formHasData
+                field("seed", "f", annotation="@DEFAULT='abc'"),
+                field("reads_seed", "f", branching="[seed] = 'abc'"),
+            ],
+            "formLogic": [], "missingDataCodes": [],
+            "events": [],
+        })
+        context = {"complete": True, "derive": True, "values": {"": {"record_id": "1", "other": "x"}}}
+        self.assertNotIn("seed", engine.evaluate_full(context)["derived"])
+        empty = {"complete": True, "derive": True, "values": {"": {"record_id": "1"}}}
+        self.assertEqual(engine.evaluate_full(empty)["derived"]["seed"], "abc")
+
+
+class CalculationNamingAnUnknownEvent(unittest.TestCase):
+    """REDCap's LogicParser throws for an event name the project does not have (LogicParser.php 299-302), so Calculate drops the field: no value (redcap_classic_vectors.json c88, c89)."""
+
+    ENGINE = Engine({
+        "forms": [{"id": "f"}],
+        "fields": [field("record_id", "f"), field("a", "f"), field("known", "f", calc="[event_1_arm_1][a] + 1"), field("unknown", "f", calc="[nothere][a] = 5"),
+                   field("previous", "f", annotation="@CALCTEXT([previous-event-name])")],
+        "formLogic": [], "missingDataCodes": [], "events": [],
+    })
+
+    def test_the_calculation_is_left_unknown(self):
+        derived = self.ENGINE.evaluate_full({"complete": True, "derive": True, "values": {"event_1_arm_1": {"record_id": "1", "a": "5"}}})["derived"]
+        self.assertEqual(derived["known"], "6")
+        self.assertNotIn("unknown", derived)
+        self.assertEqual(derived["previous"], "")   # event-name smart variables are not event names
+
+
+class CalculationOnlyInEventsWithData(unittest.TestCase):
+    """REDCap's server calculates, in a longitudinal project, only in events the record holds data in (``Calculate.php`` 173-188, 262, 362-374;
+    ``redcap_vectors.json``, reason "the record has no saved data in the event" in ``redcap_replay.py``)."""
+
+    ENGINE = Engine({
+        "forms": [{"id": "f"}],
+        "fields": [field("record_id", "f"), field("x", "f"), field("twice", "f", calc="[x] * 2"), field("constant", "f", calc="1 + 1")],
+        "formLogic": [],
+        "missingDataCodes": [],
+        "events": [{"id": "first_arm_1", "label": "First", "arm": "1", "armName": "Arm 1", "forms": ["f"]},
+                   {"id": "second_arm_1", "label": "Second", "arm": "1", "armName": "Arm 1", "forms": ["f"]}],
+    })
+
+    def derived(self, values, event):
+        return self.ENGINE.evaluate_full({"complete": True, "derive": True, "event": event, "values": values})["derived"]
+
+    def test_an_event_with_no_data_is_not_calculated(self):
+        values = {"first_arm_1": {"record_id": "1", "x": "4"}}
+        self.assertEqual(self.derived(values, "first_arm_1"), {"twice": "8", "constant": "2"})
+        self.assertEqual(self.derived(values, "second_arm_1"), {})
+
+    def test_the_record_id_alone_is_data(self):
+        self.assertEqual(self.derived({"first_arm_1": {"record_id": "1"}}, "first_arm_1")["constant"], "2")
+
+    def test_a_saved_value_in_the_event_is_data(self):
+        values = {"first_arm_1": {"record_id": "1"}, "second_arm_1": {"x": "3"}}
+        self.assertEqual(self.derived(values, "second_arm_1")["twice"], "6")
+
+    def test_exploring_still_calculates_everywhere(self):
+        outcome = self.ENGINE.evaluate_full({"derive": True, "event": "second_arm_1", "values": {}})
+        self.assertEqual(outcome["derived"]["constant"], "2")
 
 
 if __name__ == "__main__":
