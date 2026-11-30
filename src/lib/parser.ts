@@ -226,6 +226,26 @@ function parseLogicSources(doc: XmlRoot): LogicSource[] {
   return out;
 }
 
+/** `[code, label]` of each line of `<redcap:MissingDataCodes>` (`code, label`; the label is undefined on a line without a comma). */
+function missingDataEntries(doc: Document): [string, string | undefined][] {
+  const text = all(doc, 'MissingDataCodes')[0]?.textContent ?? '';
+  return text.split(/\r?\n|\\n/).map((entry): [string, string | undefined] => {
+    const comma = entry.indexOf(',');
+    return comma < 0 ? [entry.trim(), undefined] : [entry.slice(0, comma).trim(), entry.slice(comma + 1).trim()];
+  });
+}
+
+/** The codes, in their order. */
+function missingDataCodes(doc: Document): string[] {
+  return missingDataEntries(doc).map(([code]) => code).filter((code) => code !== '');
+}
+
+function missingDataLabels(doc: Document): Record<string, string> {
+  const labels: Record<string, string> = {};
+  for (const [code, label] of missingDataEntries(doc)) if (code !== '' && label !== undefined) labels[code] = label;
+  return labels;
+}
+
 export function parseODM(text: string): ParsedODM {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   const err = doc.getElementsByTagName('parsererror')[0];
@@ -281,7 +301,7 @@ export function parseODM(text: string): ParsedODM {
   });
   const noForm: Form = { id: '(no form)', label: '(no form)', repeating: false, fields: [] };
   const repeatingInstruments: RepeatingInstrument[] = all(doc, 'RepeatingInstrument').map((ri) => ({
-    form: attr(ri, 'FormName'), event: attr(ri, 'UniqueEventName'), label: attr(ri, 'CustomLabel'),
+    form: attr(ri, 'RepeatInstrument') || attr(ri, 'FormName'), event: attr(ri, 'UniqueEventName'), label: attr(ri, 'CustomLabel'),
   }));
 
   const fields: Field[] = [];
@@ -318,6 +338,7 @@ export function parseODM(text: string): ParsedODM {
       branching: attr(it, 'BranchingLogic'),
       calc: calc || '',
       annotation: attr(it, 'FieldAnnotation'),
+      validation: attr(it, 'TextValidationType'),
       required: /^y/i.test(attr(it, 'RequiredField')),
       choices: clRef ? codeLists[attr(clRef, 'CodeListOID')] || [] : [],
       media,
@@ -369,5 +390,7 @@ export function parseODM(text: string): ParsedODM {
     events,
     arms,
     repeatingInstruments,
+    missingDataCodes: missingDataCodes(doc),
+    missingDataLabels: missingDataLabels(doc),
   };
 }

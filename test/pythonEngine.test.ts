@@ -2,7 +2,7 @@
 /**
  * The Python core on Pyodide, the runtime the browser uses (CPython compiled to WebAssembly), driven from Node.
  * It runs the Python unit tests unchanged on that runtime, and checks the TypeScript wrapper the app calls
- * against the TypeScript engine.
+ * (the bridge: context, results, derived values, instances, the clock) against what the Python engine answers.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,28 +17,38 @@ import type { WhatIfContext } from '../src/lib/whatIf';
 
 const TEST_DIRECTORY = join(process.cwd(), 'python', 'tests');
 const SLOW = 120_000; // loading the Pyodide runtime takes a few seconds
+// Every python/tests/test_*.py runs here, so a new module is picked up without editing this file. The floor guards against the
+// directory being read wrongly; an exact count would have to change with every test added.
+const TEST_MODULES = readdirSync(TEST_DIRECTORY)
+  .filter((name) => /^test_.*\.py$/.test(name))
+  .sort()
+  .map((name) => 'tests.' + name.slice(0, -'.py'.length));
+const MINIMUM_TESTS_RAN = 190;
 
 describe('Python core on Pyodide', () => {
-  it('passes the Python parity tests on the Pyodide runtime', async () => {
+  it('passes every Python test module, with the answers REDCap itself gave, on the Pyodide runtime', async () => {
     const runtime = await loadPythonRuntime();
     runtime.FS.mkdirTree('/redcap_display_package/tests');
+    // the test modules read their recorded vector files (redcap_*.json) from their own directory, so every .json is copied too
     readdirSync(TEST_DIRECTORY)
-      .filter((name) => name.endsWith('.py') || name === 'vectors.json')
+      .filter((name) => /\.(py|json)$/.test(name))
       .forEach((name) => runtime.FS.writeFile('/redcap_display_package/tests/' + name, readFileSync(join(TEST_DIRECTORY, name), 'utf8')));
+    const moduleList = TEST_MODULES.map((name) => JSON.stringify(name)).join(', ');
     const report = JSON.parse(String(runtime.runPython([
       'import io, json, unittest',
       'stream = io.StringIO()',
-      'result = unittest.TextTestRunner(stream=stream, verbosity=0).run(unittest.defaultTestLoader.loadTestsFromNames(["tests.test_parity", "tests.test_clock", "tests.test_instances", "tests.test_derive"]))',
-      'json.dumps({"ran": result.testsRun, "failures": len(result.failures), "errors": len(result.errors), "output": stream.getvalue()[-3000:]})',
-    ].join('\n')))) as { ran: number; failures: number; errors: number; output: string };
-    expect(report.output).toContain('OK');
-    expect([report.ran, report.failures, report.errors]).toEqual([40, 0, 0]);
+      `result = unittest.TextTestRunner(stream=stream, verbosity=0).run(unittest.defaultTestLoader.loadTestsFromNames([${moduleList}]))`,
+      'json.dumps({"ran": result.testsRun, "failures": len(result.failures), "errors": len(result.errors), "skipped": len(result.skipped), "output": stream.getvalue()[-3000:]})',
+    ].join('\n')))) as { ran: number; failures: number; errors: number; skipped: number; output: string };
+    expect(report.failures, report.output).toBe(0);
+    expect(report.errors, report.output).toBe(0);
+    expect(report.ran).toBeGreaterThanOrEqual(MINIMUM_TESTS_RAN);
   }, SLOW);
 
   it('sends calculations across the bridge, so derived values work in the browser as in TypeScript', async () => {
     const base = parseODM(sampleXml);
     const text = (variable: string, over: Partial<(typeof base.fields)[number]> = {}) => ({ ...base.fields[0]!, variable, branching: '', calc: '', annotation: '', synthetic: false, form: base.forms[0]!.id, ...over });
-    const parsed = { ...base, fields: [text('a'), text('b', { type: 'calc', calc: '[a] * 2' }), text('c', { branching: '[b] = 8' })] };
+    const parsed = { ...base, fields: [text('a'), text('b', { type: 'calc', calc: '[a] * 2' }), text('c', { branching: '[b] = 8' }), text('d', { branching: "[a] = '1e1' and [b] = 20" })] };
     const engine = await createPythonVisibility(parsed);
     const on: PythonContext = { values: { [ANY_EVENT]: { a: '4' } }, mode: 'form', event: null, derive: true };
     expect(engine.evaluate(on).get('c')?.state).toBe('shown');
@@ -50,6 +60,10 @@ describe('Python core on Pyodide', () => {
     expect(derivedValue(engine.evaluate({ ...on, derive: false }), 'b')).toBeUndefined();
     const typescript = evaluateVisibility(buildModel(parsed), on);
     expect(Object.fromEntries(derivedValues(engine.evaluate(on)))).toEqual(Object.fromEntries(derivedValues(typescript)));
+    // and so do the operands of each condition, judged by Python (they arrive with the results)
+    const ten: PythonContext = { ...on, values: { [ANY_EVENT]: { a: '10' } } };
+    const condition = "[a] = '1e1' and [b] = 20";
+    expect(explainLogic(buildModel(parsed), ten, engine.evaluate(ten), condition).map((part) => part.result)).toEqual([true, true]);
     engine.destroy();
   }, SLOW);
 

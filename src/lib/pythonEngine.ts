@@ -1,7 +1,7 @@
 /* The Python evaluation core (python/redcap_display) running in the browser through Pyodide. Pure: no Solid, no DOM. */
 import type { ParsedODM } from './types';
-import { rememberBlankFields, rememberDerivedValues } from './whatIf';
-import type { VisibilityInfo, WhatIfContext, WhatIfValue } from './whatIf';
+import { rememberBlankFields, rememberDerivedValues, rememberExplainedParts } from './whatIf';
+import type { RememberedPart, VisibilityInfo, WhatIfContext, WhatIfValue } from './whatIf';
 
 /**
  * The Python sources, read straight from python/ so the browser runs exactly the files the Python tests cover.
@@ -12,14 +12,17 @@ const sources = import.meta.glob('../../python/redcap_display/*.py', { query: '?
 /** The part of a parsed project the Python engine reads: the TypeScript parser stays the only XML parser. */
 export function pythonMetadata(parsed: ParsedODM): unknown {
   return {
-    forms: parsed.forms.map((form) => ({ id: form.id, repeating: form.repeating })),
+    forms: parsed.forms.map((form) => ({ id: form.id, label: form.label, repeating: form.repeating })),
     fields: parsed.fields.map((item) => ({
       variable: item.variable, type: item.type, form: item.form, branching: item.branching, annotation: item.annotation, calc: item.calc,
+      validation: item.validation ?? '', choices: item.choices.map((choice) => ({ code: choice.code, label: choice.label })),
       ...(item.synthetic ? { synthetic: true } : {}),
     })),
     formLogic: parsed.formLogic,
     events: parsed.events.map((event) => ({ id: event.id, label: event.label, arm: event.arm, armName: event.armName, forms: event.forms, repeating: event.repeating })),
     repeatingInstruments: parsed.repeatingInstruments,
+    missingDataCodes: parsed.missingDataCodes ?? [],
+    missingDataLabels: parsed.missingDataLabels ?? {},
   };
 }
 
@@ -95,11 +98,12 @@ export async function createPythonVisibility(parsed: ParsedODM, options: PythonR
     pythonVersion,
     evaluate: function evaluate(context: PythonContext): Map<string, VisibilityInfo> {
       const outcome = JSON.parse(proxy.evaluate_json(JSON.stringify({ ...context, today: context.today ?? localIsoDate() }))) as {
-        results: Record<string, VisibilityInfo>; blank: string[]; derived: Record<string, string>;
+        results: Record<string, VisibilityInfo>; blank: string[]; derived: Record<string, string>; parts: Record<string, RememberedPart[]>;
       };
       const results = new Map(Object.entries(outcome.results));
       rememberBlankFields(results, outcome.blank);
       rememberDerivedValues(results, Object.entries(outcome.derived));
+      rememberExplainedParts(results, outcome.parts);
       return results;
     },
     destroy: function destroy(): void { proxy.destroy(); },

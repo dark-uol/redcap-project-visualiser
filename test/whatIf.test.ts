@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildModel } from '../src/lib/graph';
 import type { Field, Form, FormLogicRule, ParsedODM } from '../src/lib/types';
-import { ANY_EVENT, controllersOf, dependentsOf, explainLogic, smartKey, valueIsIgnored, evaluateVisibility, eventForField, eventsForField, eventsToEvaluate, parseActionTags, splitTopLevel } from '../src/lib/whatIf';
+import { ANY_EVENT, controllersOf, dependentsOf, explainLogic, rememberExplainedParts, smartKey, valueIsIgnored, evaluateVisibility, eventForField, eventsForField, eventsToEvaluate, parseActionTags, splitTopLevel } from '../src/lib/whatIf';
 import type { WhatIfContext, WhatIfValue } from '../src/lib/whatIf';
 
 const field = (variable: string, form: string, over: Partial<Field> = {}): Field => ({
@@ -418,6 +418,32 @@ describe('explainLogic', () => {
       { joiner: '', text: "[a] = ''", result: true },
       { joiner: 'and', text: "[b] = '1'", result: undefined },
     ]);
+  });
+});
+
+describe('explainLogic with remembered parts', () => {
+  const model = buildModel(parsedWith([field('a', 'f1'), field('b', 'f1')]));
+  const context: WhatIfContext = { values: { [ANY_EVENT]: { a: '1' } }, mode: 'form', event: null };
+  const text = "[a] = '1' and [b] = '2'";
+
+  it("uses the Python engine's judgement of each operand, undecided as undefined", () => {
+    const results = new Map();
+    rememberExplainedParts(results, { [text]: [{ joiner: '', text: "[a] = '1'", result: false }, { joiner: 'and', text: "[b] = '2'", result: null }] });
+    expect(explainLogic(model, context, results, text)).toEqual([
+      { joiner: '', text: "[a] = '1'", result: false },
+      { joiner: 'and', text: "[b] = '2'", result: undefined },
+    ]);
+  });
+
+  it('falls back to the TypeScript judgement when nothing was remembered for the text or the operands differ', () => {
+    const typescript = [{ joiner: '', text: "[a] = '1'", result: true }, { joiner: 'and', text: "[b] = '2'", result: undefined }];
+    expect(explainLogic(model, context, new Map(), text)).toEqual(typescript);
+    const other = new Map();
+    rememberExplainedParts(other, { [text]: [{ joiner: '', text, result: false }] });
+    expect(explainLogic(model, context, other, text)).toEqual(typescript);
+    const unrelated = new Map();
+    rememberExplainedParts(unrelated, { "[b] = '2'": [{ joiner: '', text: "[b] = '2'", result: false }] });
+    expect(explainLogic(model, context, unrelated, text)).toEqual(typescript);
   });
 });
 
