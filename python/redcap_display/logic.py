@@ -1,22 +1,26 @@
-"""REDCap logic parser and three-valued evaluator.
+"""REDCap logic parser and evaluator, with REDCap's own (server-side, PHP) semantics.
 
-A port of ``src/lib/logic.ts``. Pure standard library, so it runs under CPython and under Pyodide in the browser.
-Values are ``str``, ``float`` or ``bool``; ``None`` means unknown (an input that has not been given).
-
-Wherever Python and JavaScript differ (number-to-text, rounding, whitespace, division by zero) the JavaScript
-behaviour is reproduced on purpose, so that both engines give the same answer on the same input.
+Pure standard library, so it runs under CPython and under Pyodide in the browser. The tokenizer and parser descend from
+``src/lib/logic.ts``; the evaluator follows REDCap 16.0.56's PHP (``LogicTester``, ``Calculate``, ``Config/init_functions.php``) and is
+checked against REDCap itself by ``python/tests/redcap_vectors.json`` (made with ``php-oracle/``). ``None`` means unknown (an
+input that has not been given); a PHP exception reads ``false``, as in REDCap.
 """
 
 from __future__ import annotations
 
 import calendar
 import datetime
+import decimal
+import functools
 import math
 import re
+import sys
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Protocol, Tuple, Union
+from typing import Callable, Dict, Iterator, List, Optional, Protocol, Tuple, Union
 
-LogicValue = Union[str, float, bool, None]
+LogicValue = Union[str, int, float, bool, None]
 
 # ---------------------------------------------------------------------------
 # JavaScript-compatible primitives
@@ -67,15 +71,6 @@ def js_number_to_string(number: float) -> str:
     return sign + digits[0] + "." + digits[1:] + exponent_part
 
 
-def _truncate(number: float) -> int:
-    """ToIntegerOrInfinity for the arguments of ``slice``: truncate toward zero, huge values clamp harmlessly."""
-    if number != number:
-        return 0
-    if number in (math.inf, -math.inf):
-        return 10 ** 18 if number > 0 else -(10 ** 18)
-    return int(number)
-
-
 def _divide(numerator: float, denominator: float) -> float:
     """IEEE division, as JavaScript does it (Python raises on a zero divisor)."""
     if denominator == 0:
@@ -84,33 +79,6 @@ def _divide(numerator: float, denominator: float) -> float:
         negative = (numerator < 0) != (math.copysign(1.0, denominator) < 0)
         return -math.inf if negative else math.inf
     return numerator / denominator
-
-
-def _power(base: float, exponent: float) -> float:
-    try:
-        result = base ** exponent
-    except (OverflowError, ZeroDivisionError):
-        return math.inf  # only finiteness matters to the caller
-    return math.nan if isinstance(result, complex) else result
-
-
-def _js_round_half_up(number: float) -> float:
-    """``Math.round`` for a non-negative finite number: ties go up, computed exactly."""
-    floor = float(math.floor(number))
-    return floor + 1.0 if number - floor >= 0.5 else floor
-
-
-def _ceil(number: float) -> float:
-    return number if not math.isfinite(number) else float(math.ceil(number))
-
-
-def _floor(number: float) -> float:
-    return number if not math.isfinite(number) else float(math.floor(number))
-
-
-def _strictly_equal(left: LogicValue, right: LogicValue) -> bool:
-    """JavaScript ``===``: no coercion, so ``true`` and ``1`` differ, and NaN equals nothing."""
-    return type(left) is type(right) and left == right
 
 
 # ---------------------------------------------------------------------------
@@ -148,12 +116,19 @@ class LogicLookup(Protocol):
 
 @dataclass(frozen=True)
 class _Number:
-    value: float
+    value: Union[int, float]
 
 
 @dataclass(frozen=True)
 class _Text:
     value: str
+
+
+@dataclass(frozen=True)
+class _Boolean:
+    """``true`` / ``false`` as written in logic: PHP booleans (REDCap's lexer has its own tokens for them), not the numbers 1 and 0."""
+
+    value: bool
 
 
 @dataclass(frozen=True)
@@ -190,7 +165,12 @@ class _Syntax:
     pass
 
 
-LogicExpression = Union[_Number, _Text, _Field, _Smart, _Unary, _Binary, _Call, _Syntax]
+@dataclass(frozen=True)
+class _Fail:
+    """Valid to parse, but PHP throws when it runs (a chained comparison): the logic reads ``false``."""
+
+
+LogicExpression = Union[_Number, _Text, _Boolean, _Field, _Smart, _Unary, _Binary, _Call, _Syntax, _Fail]
 
 
 @dataclass
@@ -219,9 +199,15 @@ class LogicSyntaxError(Exception):
     pass
 
 
+class InvalidClock(ValueError):
+    """The caller injected a ``today`` or ``now`` that is not a real date or moment: an error to raise, never a result to guess."""
+
+
 _FIELD_BRACKET = re.compile(r"([A-Za-z][A-Za-z0-9_]*)(?:\(([^()]*)\))?(?::[A-Za-z_]+)?")
 _SMART_BRACKET = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?::[^\]]*)?")
 _NUMBER_START = re.compile(r"(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
+#: What REDCap's server-side lexer (``LogicLexer``) takes as a number: ``(\d*\.)?\d+``. No exponent, no trailing point, no ``0x``.
+_PHP_NUMBER_START = re.compile(r"(?:[0-9]*\.)?[0-9]+")
 _WORD_START = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _EVENT_ONLY = re.compile(r"\[" + _WHITESPACE_CLASS + r"*([0-9][A-Za-z0-9_]*)" + _WHITESPACE_CLASS + r"*\]\[")
 _INSTANCE_NUMBER = re.compile(r"[0-9]+")
@@ -240,7 +226,8 @@ def _read_bracket(text: str, position: int):
     if field_match:
         return ("field", LogicFieldRef(field_match.group(1), field_match.group(2) or "", "")), close + 1
     if _SMART_BRACKET.fullmatch(inner):
-        return ("smart", inner.split(":")[0]), close + 1
+        # a modifier (``:value``, ``:label``) is dropped; the argument of form-url names an instrument and is part of the variable
+        return ("smart", inner if inner.startswith("form-url:") else inner.split(":")[0]), close + 1
     raise LogicSyntaxError("bad bracket")
 
 
@@ -255,7 +242,10 @@ def _read_instance(text: str, position: int):
     return "", position
 
 
-def _tokenize(text: str) -> List[_Token]:
+def _tokenize(text: str, invalid_octal: Optional[List[str]] = None) -> List[_Token]:
+    """Tokens of ``text``. With ``invalid_octal`` (a list the caller owns) numbers are read as REDCap's server lexer reads them, and then
+    as PHP reads a literal: ``010`` is octal 8, and ``08`` is not a number PHP can compile, which is noted in the list. Without it, as the
+    page's JavaScript reads them (``1e3``, ``5.``)."""
     tokens: List[_Token] = []
     position = 0
     length = len(text)
@@ -317,7 +307,20 @@ def _tokenize(text: str) -> List[_Token]:
             tokens.append(("string", value))
             position = index
             continue
-        number_match = _NUMBER_START.match(text, position)
+        if invalid_octal is not None:
+            php_number_match = _PHP_NUMBER_START.match(text, position)
+            if php_number_match:
+                literal = php_number_match.group(0)
+                value = _fit_integer(int(literal)) if "." not in literal else float(literal)   # an integer literal is an int unless it overflows
+                if "." not in literal and len(literal) > 1 and literal[0] == "0":
+                    if set(literal) <= set("01234567"):
+                        value = _fit_integer(int(literal, 8))
+                    else:
+                        invalid_octal.append(literal)
+                tokens.append(("number", value))
+                position = php_number_match.end()
+                continue
+        number_match = _NUMBER_START.match(text, position) if invalid_octal is None else None
         if number_match:
             tokens.append(("number", float(number_match.group(0))))
             position = number_match.end()
@@ -393,20 +396,45 @@ class _Parser:
         return left
 
     def _parse_not(self) -> LogicExpression:
-        if self._is_word("not") or self._is_operator("!"):
+        if self._is_word("not"):
+            raise LogicSyntaxError("REDCap writes not as !")
+        if self._is_operator("!"):
             self._index += 1
             return _Unary("not", self._parse_not())
         return self._parse_comparison()
 
     def _parse_comparison(self) -> LogicExpression:
+        """PHP's two comparison levels, neither of which chains: ``a = b = c`` and ``a < b < c`` throw, so REDCap's answer is ``false``."""
+        left = self._parse_relation()
+        if self._is_operator("=="):
+            raise LogicSyntaxError("REDCap takes = , not ==")
+        operator = self._is_operator("=", "<>", "!=")
+        if not operator:
+            return left
+        self._index += 1
+        right = self._parse_relation()
+        node: LogicExpression = _Binary("<>" if operator == "!=" else operator, left, right)
+        if self._is_operator("=", "<>", "!=", "=="):
+            while self._is_operator("=", "<>", "!=", "=="):
+                self._index += 1
+                self._parse_relation()
+            return _Fail()
+        return node
+
+    def _parse_relation(self) -> LogicExpression:
         left = self._parse_additive()
-        while True:
-            operator = self._is_operator("=", "==", "<>", "!=", "<", ">", "<=", ">=")
-            if not operator:
-                return left
-            self._index += 1
-            normalized = "=" if operator == "==" else "<>" if operator == "!=" else operator
-            left = _Binary(normalized, left, self._parse_additive())
+        operator = self._is_operator("<", ">", "<=", ">=")
+        if not operator:
+            return left
+        self._index += 1
+        right = self._parse_additive()
+        node: LogicExpression = _Binary(operator, left, right)
+        if self._is_operator("<", ">", "<=", ">="):
+            while self._is_operator("<", ">", "<=", ">="):
+                self._index += 1
+                self._parse_additive()
+            return _Fail()
+        return node
 
     def _parse_additive(self) -> LogicExpression:
         left = self._parse_multiplicative()
@@ -429,6 +457,11 @@ class _Parser:
     def _parse_power(self) -> LogicExpression:
         left = self._parse_unary()
         while self._is_operator("^"):
+            # REDCap only takes `(x)^(y)`, with both sides in parentheses
+            before = self._tokens[self._index - 1]
+            after = self._tokens[self._index + 1] if self._index + 1 < len(self._tokens) else None
+            if before[0] != "close" or after is None or after[0] != "open":
+                raise LogicSyntaxError("exponent operands need parentheses")
             self._index += 1
             left = _Binary("^", left, self._parse_unary())
         return left
@@ -436,6 +469,10 @@ class _Parser:
     def _parse_unary(self) -> LogicExpression:
         operator = self._is_operator("-", "+")
         if operator:
+            # a sign belongs to a number written in the logic; REDCap does not accept it before a field, function or parenthesis
+            following = self._tokens[self._index + 1] if self._index + 1 < len(self._tokens) else None
+            if following is None or following[0] != "number":
+                raise LogicSyntaxError("a sign is only taken before a number")
             self._index += 1
             return _Unary(operator, self._parse_unary())
         return self._parse_primary()
@@ -466,7 +503,7 @@ class _Parser:
             if following is None or following[0] != "open":
                 lowered = value.lower()
                 if lowered in ("true", "false"):
-                    return _Number(1.0 if lowered == "true" else 0.0)
+                    return _Boolean(lowered == "true")
                 raise LogicSyntaxError("bare word")
             self._index += 1
             args: List[LogicExpression] = []
@@ -487,142 +524,334 @@ class _Parser:
         raise LogicSyntaxError("unexpected token")
 
 
-def parse_logic(text: str) -> LogicExpression:
-    """Parse REDCap logic. Never raises: unparseable input yields an expression that evaluates to unknown, unsupported ``syntax``."""
+#: The parser recurses about ten frames per nesting level and REDCap takes ``if()`` a hundred deep, so while parsing and evaluating the
+#: limit is raised to leave room for roughly 250 levels. Modest on purpose: on CPython below 3.11 every frame uses the C stack too.
+_RECURSION_LIMIT = 4000
+
+
+#: The recursion limit is process-wide, so the raise is counted: the first guard to enter raises it, the last to leave restores the limit
+#: it saved. Guarded by a lock, so two threads evaluating at once cannot restore each other's limit; re-entry from one thread just counts.
+_RECURSION_LOCK = threading.RLock()
+_recursion_depth = 0  # guarded by _RECURSION_LOCK
+_recursion_saved_limit = 0  # guarded by _RECURSION_LOCK: the limit before the first guard raised it
+
+
+@contextmanager
+def _deep_recursion():
+    global _recursion_depth, _recursion_saved_limit
+    with _RECURSION_LOCK:
+        if _recursion_depth == 0:
+            _recursion_saved_limit = sys.getrecursionlimit()
+            if _recursion_saved_limit < _RECURSION_LIMIT:
+                sys.setrecursionlimit(_RECURSION_LIMIT)
+        _recursion_depth += 1
     try:
-        return _Parser(_tokenize(text)).parse_all()
-    except LogicSyntaxError:
+        yield
+    finally:
+        with _RECURSION_LOCK:
+            _recursion_depth -= 1
+            if _recursion_depth == 0:
+                sys.setrecursionlimit(_recursion_saved_limit)
+
+
+@functools.lru_cache(maxsize=4096)
+def parse_logic(text: str) -> LogicExpression:
+    """Parse REDCap logic (cached by text: the tree is immutable, and the same logic is judged for every cell and round). Never raises: unparseable input (or nesting too deep to follow) yields an expression that evaluates to
+    unknown, unsupported ``syntax``."""
+    try:
+        with _deep_recursion():
+            invalid_octal: List[str] = []
+            expression = _Parser(_tokenize(text, invalid_octal)).parse_all()
+            # ``08``: PHP refuses to compile the whole expression, so (as with a chained comparison) the logic reads false
+            return _Fail() if invalid_octal else expression
+    except (LogicSyntaxError, RecursionError):
         return _Syntax()
 
 
+
+
 # ---------------------------------------------------------------------------
-# Evaluator
+# Evaluator: PHP semantics, as REDCap's server side (LogicTester, Calculate, Config/init_functions.php) runs logic
+#
+# Values are PHP values: bool, int, float (NaN included) and str. Wherever this differs from JavaScript (and from what this module
+# did before) it is on purpose: the reference is REDCap 16.0.56 itself, checked by php-oracle/ and python/tests/redcap_vectors.json.
 # ---------------------------------------------------------------------------
 
 _UNSUPPORTED = object()
+PhpValue = Union[str, int, float, bool]
+_PHP_SPACE = " \t\n\r\x0b\f"
+_NUMERIC_TEXT = re.compile(r"[ \t\n\r\x0b\f]*[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?[ \t\n\r\x0b\f]*")
+_LEADING_NUMERIC = re.compile(r"[ \t\n\r\x0b\f]*[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
+_INTEGER_SHAPE = re.compile(r"[-+]?[0-9]+")
 
-_NUMERIC_TEXT = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
-_INTEGER_TEXT = re.compile(r"[-+]?[0-9]+")
+
+class PhpError(Exception):
+    """What PHP would throw (TypeError, DivisionByZeroError, ...): REDCap catches it and the whole logic reads ``false``."""
 
 
-def _to_text(value: LogicValue) -> str:
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_nan(value: object) -> bool:
+    return isinstance(value, float) and value != value
+
+
+def php_is_numeric(value: object) -> bool:
+    if _is_number(value):
+        return True
+    return isinstance(value, str) and _NUMERIC_TEXT.fullmatch(value) is not None
+
+
+#: PHP's integers are 64-bit; Python's are unbounded, so every result that could leave the range goes through ``_fit_integer``.
+_PHP_INT_MAX = 2 ** 63 - 1
+_PHP_INT_MIN = -(2 ** 63)
+
+
+def _fit_integer(value: Union[int, float]) -> Union[int, float]:
+    """An int that does not fit PHP's 64-bit integer becomes a float, as PHP's arithmetic overflows."""
+    if isinstance(value, int) and not isinstance(value, bool) and not _PHP_INT_MIN <= value <= _PHP_INT_MAX:
+        try:
+            return float(value)
+        except OverflowError:
+            return math.inf if value > 0 else -math.inf   # PHP's float of a 309-digit integer is INF
+    return value
+
+
+def php_number(text: str) -> Union[int, float]:
+    """The number a numeric (or leading-numeric) string means: an int when it is written as one and fits, else a float."""
+    match = _LEADING_NUMERIC.match(text)
+    assert match is not None
+    token = match.group(0).strip(_PHP_SPACE)
+    if _INTEGER_SHAPE.fullmatch(token) and len(token) <= 1000:
+        return _fit_integer(int(token))
+    return float(token)   # a float, or digits so many that PHP's integer overflowed to a float (INF past 308 digits)
+
+
+def php_to_number(value: PhpValue) -> Union[int, float]:
+    """An operand of arithmetic. A string that is not numeric at all (``''`` too) is a TypeError in PHP 8."""
     if isinstance(value, bool):
-        return "1" if value else "0"
-    if isinstance(value, float):
-        return js_number_to_string(value)
-    return value  # type: ignore[return-value]
+        return int(value)
+    if _is_number(value):
+        return value  # type: ignore[return-value]
+    if isinstance(value, str) and _LEADING_NUMERIC.match(value):
+        return php_number(value)
+    raise PhpError("non-numeric value")
 
 
-def _is_blank(text: str) -> bool:
-    return js_trim(text) == ""
-
-
-def _is_numeric_text(text: str) -> bool:
-    trimmed = js_trim(text)
-    return _NUMERIC_TEXT.fullmatch(trimmed) is not None and math.isfinite(float(trimmed))
-
-
-def _to_truth(value: LogicValue) -> Optional[bool]:
-    """Truthiness: '' and '0' are false, numeric strings by value, other strings true."""
-    if value is None:
-        return None
+def php_truth(value: PhpValue) -> bool:
     if isinstance(value, bool):
         return value
+    if isinstance(value, str):
+        return value not in ("", "0")
+    return value != 0 or value != value  # NaN is truthy
+
+
+def php_to_text(value: PhpValue) -> str:
+    if isinstance(value, bool):
+        return "1" if value else ""
+    if isinstance(value, int):
+        return str(value)
     if isinstance(value, float):
-        return value != 0
-    if js_trim(value) == "":
+        if value != value:
+            return "NAN"
+        if value in (math.inf, -math.inf):
+            return "INF" if value > 0 else "-INF"
+        if value == 0:
+            return "-0" if math.copysign(1.0, value) < 0 else "0"
+        text = "%.14G" % value
+        if "E" in text:
+            mantissa, exponent = text.split("E")
+            if "." not in mantissa:
+                mantissa += ".0"
+            sign = exponent[0]
+            digits = exponent[1:].lstrip("0") or "0"
+            return mantissa + "E" + sign + digits
+        return text
+    return value
+
+
+def _php_trim(text: str) -> str:
+    return text.strip(" \t\n\r\x00\x0b")
+
+
+def is_nan_null(value: object) -> bool:
+    return _is_nan(value) or value is None or value in ("", "NaN", "NAN")
+
+
+_COMMA_DECIMAL = re.compile(r"[ \t\n\r\x0b\f]*[-+]?[0-9]+,[0-9]+[ \t\n\r\x0b\f]*")
+
+
+def chk_null(value: str) -> Union[int, float]:
+    """REDCap's ``chkNull``: a number from a numeric value, NaN from a blank or non-numeric one (``3,5`` is 3.5)."""
+    if _COMMA_DECIMAL.fullmatch(value):
+        value = value.replace(",", ".")
+    if value in ("0",):
+        return 0
+    if value == "" or value in ("NaN",) or not php_is_numeric(value):
+        return math.nan
+    return php_number(value)
+
+
+def _compare(operator: str, left: PhpValue, right: PhpValue) -> bool:
+    """PHP 8 loose comparison. NaN is unordered: every comparison is false except ``<>``."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        a: object = php_truth(left)
+        b: object = php_truth(right)
+    elif _is_nan(left) or _is_nan(right):
+        return operator == "<>"
+    elif _is_number(left) and _is_number(right):
+        a, b = left, right
+    elif _is_number(left) or _is_number(right):
+        number, text = (left, right) if _is_number(left) else (right, left)
+        if php_is_numeric(text):
+            a, b = (number, php_number(text)) if _is_number(left) else (php_number(text), number)  # type: ignore[arg-type]
+        else:
+            a, b = (php_to_text(number), text) if _is_number(left) else (text, php_to_text(number))  # type: ignore[arg-type]
+    elif php_is_numeric(left) and php_is_numeric(right):
+        a, b = php_number(left), php_number(right)  # type: ignore[arg-type]
+    else:
+        a, b = left, right
+    if operator == "=":
+        return a == b
+    if operator == "<>":
+        return a != b
+    if operator == "<":
+        return a < b  # type: ignore[operator]
+    if operator == ">":
+        return a > b  # type: ignore[operator]
+    if operator == "<=":
+        return a <= b  # type: ignore[operator]
+    return a >= b  # type: ignore[operator]
+
+
+def _compare_null_safe(operator: str, left: PhpValue, right: PhpValue) -> bool:
+    """``chkNullCompare``: two numeric fields compared, a blank (NaN) one reading as ''. ``5 > blank`` and ``blank < 5`` are always false."""
+    left_nan, right_nan = _is_nan(left), _is_nan(right)
+    if (left_nan and not right_nan and operator in ("<", "<=")) or (not left_nan and right_nan and operator in (">", ">=")):
         return False
-    if _is_numeric_text(value):
-        return float(js_trim(value)) != 0
+    return _compare(operator, "" if left_nan else left, "" if right_nan else right)
+
+
+def _round_half_away(value: float, digits: int) -> float:
+    if not math.isfinite(value):
+        return value
+    # A double has at most 17 significant digits in a range of about 600 decimal places, so places beyond that change nothing; clamping
+    # keeps the exact arithmetic (made wide enough for it) finite.
+    digits = max(-400, min(400, digits))
+    if digits < -308 and value != 0:   # PHP divides by 10 ** -digits, which is INF here: the quotient is exactly zero, and rounding it gives +0
+        return 0.0
+    quantum = decimal.Decimal(1).scaleb(-digits)
+    with decimal.localcontext() as exact:
+        exact.prec = 1000
+        return float(decimal.Decimal(repr(value)).quantize(quantum, rounding=decimal.ROUND_HALF_UP))
+
+
+def _power_of_ten(exponent: Union[int, float]) -> float:
+    """``10 ** exponent`` as PHP's ``pow`` has it: INF past the range of a double, 0 below it."""
+    try:
+        return math.pow(10.0, float(exponent))
+    except OverflowError:  # includes an exponent too large for a double
+        return math.inf
+
+
+def php_is_integer(value: object) -> bool:
+    """REDCap's ``isinteger``: an integer written without leading zeros."""
+    if value is None or value == "" or isinstance(value, bool):
+        return False
+    text = _php_trim(value if isinstance(value, str) else php_to_text(value))
+    if not _INTEGER_SHAPE.fullmatch(text):
+        return False
+    digits = text.lstrip("+-")
+    return digits == "0" or not digits.startswith("0")
+
+
+def php_is_number_function(value: object) -> bool:
+    """REDCap's ``isnumber``."""
+    text = _php_trim(php_to_text(value) if not isinstance(value, str) else value) if value is not None else ""
+    if not php_is_numeric(text):
+        return False
+    unsigned = text[1:] if text[:1] in "+-" else text
+    if len(unsigned) > 1 and unsigned[0] == "0" and "." not in unsigned:
+        return False
     return True
 
 
-def _to_number(value: LogicValue) -> Optional[float]:
-    """A number for arithmetic, or None when the value is blank / not numeric."""
-    if value is None:
-        return None
-    text = _to_text(value)
-    return float(js_trim(text)) if _is_numeric_text(text) else None
-
-
-def _compare_values(operator: str, left: str, right: str) -> bool:
-    if _is_numeric_text(left) and _is_numeric_text(right):
-        a = float(js_trim(left))
-        b = float(js_trim(right))
-        if operator == "=":
-            return a == b
-        if operator == "<>":
-            return a != b
-        if operator == "<":
-            return a < b
-        if operator == ">":
-            return a > b
-        if operator == "<=":
-            return a <= b
-        return a >= b
-    if operator == "=":
-        return left == right
-    if operator == "<>":
-        return left != right
-    # A blank side never satisfies an ordering comparison, so `[age] >= 18` with a blank age is false (not unknown).
-    if _is_blank(left) or _is_blank(right):
-        return False
-    if operator == "<":
-        return left < right
-    if operator == ">":
-        return left > right
-    if operator == "<=":
-        return left <= right
-    return left >= right
-
-
-def _round_to(value: float, digits: float, mode: str) -> float:
-    factor = _power(10.0, digits)
-    product = value * factor
-    scaled = float("%.15g" % product) if math.isfinite(product) else product
-    if mode == "up":
-        return _divide(_ceil(scaled), factor)
-    if mode == "down":
-        return _divide(_floor(scaled), factor)
-    if scaled != scaled:
-        return scaled
-    magnitude = _js_round_half_up(abs(scaled)) if math.isfinite(scaled) else abs(scaled)
-    sign = 0.0 if scaled == 0 else (1.0 if scaled > 0 else -1.0)
-    return _divide(sign * magnitude, factor)
-
-
-#: What ``"today"`` means: milliseconds since the epoch (UTC) of a date.
-Today = Callable[[], int]
+#: What "today" and "now" mean: an ISO date, from the lookup or the system clock.
+Today = Callable[[], str]
 
 _INJECTED_TODAY = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
 
 
-def _parse_injected_today(text: str) -> int:
-    """Milliseconds since the epoch (UTC) of an injected ``today``; raises on anything but a real calendar date from year 1000 to 9999."""
+def _parse_injected_today(text: str) -> str:
+    """An injected ``today`` as written; raises on anything but a real calendar date from year 1000 to 9999."""
     match = _INJECTED_TODAY.fullmatch(text)
     if match:
         year, month, day = int(match.group(1)), int(match.group(2)), int(match.group(3))
         if year >= 1000 and 1 <= month <= 12 and 1 <= day <= calendar.monthrange(year, month)[1]:
-            return _days_from_civil(year, month, day) * 86400000
-    raise ValueError('today must be a calendar date written YYYY-MM-DD (year 1000 to 9999), not "%s"' % text)
+            return text
+    raise InvalidClock('today must be a calendar date written YYYY-MM-DD (year 1000 to 9999), not "%s"' % text)
 
 
 def _today_of(lookup: LogicLookup) -> Today:
     """The injected date when the lookup supplies one (its ``today()``), else the system clock's local date."""
 
-    def today() -> int:
+    def today() -> str:
         supply = getattr(lookup, "today", None)
         injected = supply() if supply is not None else None
         if injected is not None:
             return _parse_injected_today(injected)
-        now = datetime.date.today()
-        return _days_from_civil(now.year, now.month, now.day) * 86400000
+        return datetime.date.today().isoformat()
 
     return today
 
 
+class Undecided(Exception):
+    """The evaluator declines to answer: the result is unknown, and ``construct`` is what it could not decide."""
+
+    def __init__(self, construct: str) -> None:
+        super().__init__(construct)
+        self.construct = construct
+
+
+class ClockUnknown(Undecided):
+    """Logic asked for ``'now'`` and the lookup has no moment to give: the result is unknown, not midnight."""
+
+    def __init__(self) -> None:
+        super().__init__("now")
+
+
+#: What "now" means: an ISO moment ``YYYY-MM-DD HH:MM:SS``, raising ClockUnknown when none was injected.
+Now = Callable[[], str]
+
+_INJECTED_NOW = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?")
+
+
+def _parse_injected_now(text: str) -> str:
+    """An injected ``now`` (``YYYY-MM-DD HH:MM[:SS]``) as ``YYYY-MM-DD HH:MM:SS``; raises InvalidClock on anything else."""
+    match = _INJECTED_NOW.fullmatch(text)
+    if match and int(match.group(2)) < 24 and int(match.group(3)) < 60 and int(match.group(4) or 0) < 60:
+        return "%s %s:%s:%s" % (_parse_injected_today(match.group(1)), match.group(2), match.group(3), match.group(4) or "00")
+    raise InvalidClock('now must be written YYYY-MM-DD HH:MM:SS, not "%s"' % text)
+
+
+def _now_of(lookup: LogicLookup) -> Now:
+    """The injected moment when the lookup supplies one (its ``now()``, ``YYYY-MM-DD HH:MM[:SS]``), else ClockUnknown."""
+
+    def now() -> str:
+        supply = getattr(lookup, "now", None)
+        injected = supply() if supply is not None else None
+        if not injected:
+            raise ClockUnknown()
+        return _parse_injected_now(injected)
+
+    return now
+
+
 def _days_from_civil(year: int, month: int, day: int) -> int:
-    """Days since 1970-01-01 of a proleptic Gregorian date; ``day`` may overflow the month, as in ``Date.UTC``."""
+    """Days since 1970-01-01 of a proleptic Gregorian date; month and day may overflow, as in PHP's ``mktime``."""
+    year += (month - 1) // 12
+    month = (month - 1) % 12 + 1
     year -= month <= 2
     era = year // 400
     year_of_era = year - era * 400
@@ -631,181 +860,518 @@ def _days_from_civil(year: int, month: int, day: int) -> int:
     return era * 146097 + day_of_era - 719468 + (day - 1)
 
 
-_DATE = re.compile(
-    r"([0-9]{1,4})[-/]([0-9]{1,2})[-/]([0-9]{1,4})(?:[ t]([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?)?"
-)
+def _civil_from_days(days: int) -> Tuple[int, int, int]:
+    """The inverse of ``_days_from_civil``: (year, month, day) of a day count since 1970-01-01, for any year."""
+    shifted = days + 719468
+    era = shifted // 146097
+    day_of_era = shifted - era * 146097
+    year_of_era = (day_of_era - day_of_era // 1460 + day_of_era // 36524 - day_of_era // 146096) // 365
+    day_of_year = day_of_era - (365 * year_of_era + year_of_era // 4 - year_of_era // 100)
+    month_index = (5 * day_of_year + 2) // 153
+    day = day_of_year - (153 * month_index + 2) // 5 + 1
+    month = month_index + 3 if month_index < 10 else month_index - 9
+    return year_of_era + era * 400 + (month <= 2), month, day
 
 
-def _parse_date(text: str, date_format: str, today: Today) -> Optional[int]:
-    """A date as milliseconds since the epoch (UTC), or None."""
-    trimmed = js_trim(text).lower()
-    if trimmed == "today":
-        return today()
-    match = _DATE.fullmatch(trimmed)
-    if not match:
-        return None
-    first, second, third = int(match.group(1)), int(match.group(2)), int(match.group(3))
-    year, month, day = first, second, third
-    if date_format.startswith("dmy"):
-        day, month, year = first, second, third
-    elif date_format.startswith("mdy"):
-        month, day, year = first, second, third
-    if month < 1 or month > 12 or day < 1 or day > 31:
-        return None
-    if 0 <= year <= 99:
-        year += 1900  # Date.UTC maps two-digit years to the 1900s
-    hours = int(match.group(4) or 0)
-    minutes = int(match.group(5) or 0)
-    seconds = int(match.group(6) or 0)
-    return _days_from_civil(year, month, day) * 86400000 + hours * 3600000 + minutes * 60000 + seconds * 1000
+def _seconds_of_time(text: str) -> Union[int, float]:
+    """``timeToSeconds``: NaN for a value with no ``:`` (a blank time), and PHP's reading of each part (``30am`` is 30; text is an error)."""
+    if ":" not in text:
+        return math.nan
+    parts = text.split(":")
+    return php_to_number(parts[0]) * 3600 + php_to_number(parts[1]) * 60 + (0 if len(parts) < 3 else php_to_number(parts[2]) * 1)
 
 
-_UNIT_MILLISECONDS = {
-    "y": 365.2425 * 86400000,
-    "M": 30.44 * 86400000,
-    "d": 86400000.0,
-    "h": 3600000.0,
-    "m": 60000.0,
-    "s": 1000.0,
-}
+def _php_int(text: str) -> int:
+    match = re.match(r"[ \t\n\r\x0b\f]*[-+]?[0-9]+", text)
+    return int(match.group(0)) if match else 0
 
 
-def _evaluate_date_difference(args: List[LogicValue], today: Today) -> LogicValue:
-    if len(args) < 3:
-        return ""
-    date_format = "ymd"
-    signed = False
-    for extra in args[3:]:
-        lowered = _to_text(extra).lower()
-        if lowered in ("true", "1"):
-            signed = True
-        elif lowered in ("false", "0"):
-            signed = False
-        else:
-            date_format = lowered
-    unit_size = _UNIT_MILLISECONDS.get(_to_text(args[2]))
-    if unit_size is None:
-        return ""
-    start = _parse_date(_to_text(args[0]), date_format, today)
-    end = _parse_date(_to_text(args[1]), date_format, today)
-    if start is None or end is None:
-        return ""
-    difference = (end - start) / unit_size
-    return difference if signed else abs(difference)
+def _datediff(d1: str, d2: str, unit: str, signed: PhpValue, signed_extra: PhpValue, today: Today, now: "Now") -> PhpValue:
+    """``datediff`` as REDCap's PHP does it: the dates are ISO (stored values always are), 'today' is the injected date and 'now' the
+    injected moment (unknown when none was injected)."""
+    if unit in ("", None):
+        return math.nan
+    d1, d2 = _php_trim(d1), _php_trim(d2)
+    if _php_trim(php_to_text(signed)).lower() in ("ymd", "dmy", "mdy"):
+        signed = signed_extra
+    now_text = None
+    if d1.lower() == "today":
+        d1 = today()
+    elif d1.lower() == "now":
+        d1 = now_text = now()
+    if d2.lower() == "today":
+        d2 = today()
+    elif d2.lower() == "now":
+        d2 = now_text = now()
+    is_signed = signed is True or signed in ("true", 1, "1")
+    d1_is_today, d2_is_today = d1 == today(), d2 == today()
+    d1_is_now, d2_is_now = now_text is not None and d1 == now_text, now_text is not None and d2 == now_text
+    checked = d2 if d1_is_today else d1
+    colons = checked.count(":")
+    if d1_is_now or d2_is_now:
+        datatype = "datetime_seconds"
+        if colons == 1:
+            if d1_is_now:
+                d2 += ":00" if d2 != "" else ""
+            else:
+                d1 += ":00" if d1 != "" else ""
+        elif colons == 0:
+            if d1_is_now:
+                d2 += " 00:00:00" if d2 != "" else ""
+            else:
+                d1 += " 00:00:00" if d1 != "" else ""
+        if d1_is_now:
+            if len(d2) == 8:
+                d2 = today() + " " + d2
+        elif len(d1) == 8:
+            d1 = today() + " " + d1
+    elif colons == 1:
+        datatype = "datetime" if "-" in checked else "time"
+    elif colons > 1:
+        datatype = "datetime_seconds" if "-" in checked else "time"
+    else:
+        datatype = "date"
+    if len(d1) != len(d2):
+        longer_is_first = len(d1) > len(d2)
+        longer, shorter = (d1, d2) if longer_is_first else (d2, d1)
+        if shorter != "":
+            if len(longer) == 16:
+                shorter += " 00:00" if len(shorter) == 10 else ""
+                datatype = "datetime"
+            elif len(longer) == 19:
+                shorter += " 00:00:00" if len(shorter) == 10 else (":00" if len(shorter) == 16 else "")
+                datatype = "datetime_seconds"
+            d1, d2 = (longer, shorter) if longer_is_first else (shorter, longer)
+    if datatype == "time" and not d1_is_today and not d2_is_today:
+        seconds = _seconds_of_time(d2) - _seconds_of_time(d1)
+        return _scale_seconds(seconds if is_signed else abs(seconds), unit, "time")
+    if datatype == "time":
+        return math.nan
+    if "-" not in d1 or "-" not in d2 or d1 == "" or d2 == "":
+        return math.nan
+    first, second = d1.split(" "), d2.split(" ")
+    first_seconds = _seconds_of_time(first[1]) if len(first) > 1 and first[1] not in ("", "0") else 0
+    second_seconds = _seconds_of_time(second[1]) if len(second) > 1 and second[1] not in ("", "0") else 0
+    a = first[0].split("-") + ["0", "0"]
+    b = second[0].split("-") + ["0", "0"]
+    start = _days_from_civil(_php_int(a[0]), _php_int(a[1]), _php_int(a[2])) * 86400 + first_seconds
+    end = _days_from_civil(_php_int(b[0]), _php_int(b[1]), _php_int(b[2])) * 86400 + second_seconds
+    seconds = end - start
+    return _scale_seconds(seconds if is_signed else abs(seconds), unit, datatype)
 
 
-def _sum_of(numbers: List[float]) -> float:
-    total = 0.0
-    for number in numbers:  # a plain left-to-right loop: Python's sum() may compensate and differ from JavaScript
-        total += number
+def _scale_seconds(seconds: int, unit: str, datatype: str) -> PhpValue:
+    if unit == "s":
+        return seconds
+    if unit == "m":
+        return seconds / 60
+    if unit == "h":
+        return seconds / 3600
+    if unit == "d":
+        return float(_round_half_away(seconds / 86400, 0)) if datatype == "date" else seconds / 86400
+    if unit == "M":
+        return seconds / 2630016
+    if unit == "y":
+        return seconds / 31556952
+    return math.nan
+
+
+_TIME_OF_DAY = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]")
+_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "M": 2630016, "y": 31556952}
+
+
+def _calcdate(start: str, offset: PhpValue, unit: str, datatype: str, today: Today, now: Now) -> PhpValue:
+    """``calcdate`` (what ``@CALCDATE`` builds): a date, time-stamped as the field is, ``offset`` units from ``start``. The sum is made
+    in whole days and seconds, so it holds for any year (PHP's ``date`` prints ``-0714`` and ``102024`` as REDCap does)."""
+    if unit == "" or not php_is_numeric(offset) or _is_nan(offset):
+        return math.nan
+    start = _php_trim(start)
+    if start.lower() == "today":
+        start = today()
+    elif start.lower() == "now":
+        start = now()
+    colons = start.count(":")
+    kind = "datetime" if colons == 1 else "datetime_seconds" if colons > 1 else "date"
+    if "-" not in start or start == "":
+        return math.nan
+    pieces = start.split(" ")
+    clock = pieces[1] if len(pieces) > 1 and pieces[1] else "00:00:00"
+    if kind == "datetime":
+        clock += ":00"
+    if not _TIME_OF_DAY.fullmatch(clock):
+        clock = "00:00:00"
+    parts = pieces[0].split("-")
+    if len(parts) < 3 or unit not in _UNIT_SECONDS:
+        return math.nan
+    try:
+        year, month, day = int(parts[0]), int(parts[1]), int(parts[2])
+    except ValueError:
+        raise PhpError("not a date")
+    if not (1 <= year <= 9999 and 1 <= month <= 12 and 1 <= day <= calendar.monthrange(year, month)[1]):
+        raise PhpError("not a date")
+    seconds = float(php_to_number(offset)) * _UNIT_SECONDS[unit]  # type: ignore[arg-type]
+    if not math.isfinite(seconds):
+        return math.nan
+    with decimal.localcontext() as exact:
+        exact.prec = 1000
+        shift = int(decimal.Decimal(repr(seconds)).to_integral_value(rounding=decimal.ROUND_HALF_UP))
+    if abs(shift) >= 10 ** 13:  # REDCap's own answer for a shift this large (PHP's relative-time parser) is not reproduced: decline
+        raise Undecided("calcdate")
+    total = _days_from_civil(year, month, day) * 86400 + int(clock[0:2]) * 3600 + int(clock[3:5]) * 60 + int(clock[6:8]) + shift
+    days, rest = divmod(total, 86400)
+    result_year, result_month, result_day = _civil_from_days(days)
+    year_text = ("-%04d" if result_year < 0 else "%04d") % abs(result_year)
+    text = "%s-%02d-%02d" % (year_text, result_month, result_day)
+    if datatype == "datetime":
+        return "%s %02d:%02d" % (text, rest // 3600, rest % 3600 // 60)
+    if datatype == "datetime_seconds":
+        return "%s %02d:%02d:%02d" % (text, rest // 3600, rest % 3600 // 60, rest % 60)
+    return text
+
+
+def _numeric_arguments(args: List[PhpValue]) -> List[PhpValue]:
+    """The arguments of sum, min, mean ...: trimmed text, and only what is numeric (blank, NaN and words are left out)."""
+    found: List[PhpValue] = []
+    for value in args:
+        text = _php_trim(php_to_text(value))
+        if php_is_numeric(text):
+            found.append(text)
+    return found
+
+
+def _php_sum(numbers: List[PhpValue]) -> Union[int, float]:
+    total: Union[int, float] = 0
+    for number in numbers:
+        total = _fit_integer(total + php_number(number))  # type: ignore[arg-type]
     return total
 
 
-def _utf16_length(text: str) -> int:
-    return len(text.encode("utf-16-le")) // 2
+def _divide_php(numerator: Union[int, float], denominator: Union[int, float]) -> Union[int, float]:
+    if denominator == 0:
+        raise PhpError("division by zero")
+    result = numerator / denominator if not (isinstance(numerator, int) and isinstance(denominator, int)) else (
+        numerator // denominator if numerator % denominator == 0 else numerator / denominator)
+    return _fit_integer(result)
 
 
-def _evaluate_call(name: str, args: List[LogicValue], today: Today):
+def _php_round(value: PhpValue, digits: PhpValue) -> PhpValue:
+    if value is None or value == "" or not php_is_integer(digits) or not php_is_numeric(value):
+        return math.nan
+    number = php_number(value) if isinstance(value, str) else value
+    return _round_half_away(float(number), int(php_number(digits) if isinstance(digits, str) else digits))  # type: ignore[arg-type]
+
+
+def _no_clock() -> str:
+    raise ClockUnknown()
+
+
+def _evaluate_call(name: str, args: List[PhpValue], today: Today, codes: frozenset = frozenset(), now: Optional[Now] = None):
     def text_at(index: int) -> str:
-        return _to_text(args[index]) if index < len(args) and args[index] is not None else ""
+        return php_to_text(args[index]) if index < len(args) else ""
 
-    def numeric_arguments() -> List[float]:
-        found: List[float] = []
-        for value in args:
-            number = _to_number(value)
-            if number is not None:
-                found.append(number)
-        return found
+    def number_at(index: int) -> Union[int, float]:
+        if index >= len(args):
+            raise PhpError("missing argument")
+        return php_to_number(args[index])
 
-    first = _to_number(args[0]) if args else None
-    digits = (_to_number(args[1]) if len(args) > 1 else None) or 0.0
-    if name == "sum":
-        return _sum_of(numeric_arguments())
-    if name in ("min", "max"):
-        found = numeric_arguments()
-        if not found:
-            return ""
-        return min(found) if name == "min" else max(found)
-    if name == "mean":
-        found = numeric_arguments()
-        return _divide(_sum_of(found), float(len(found))) if found else ""
-    if name == "round":
-        return "" if first is None else _round_to(first, digits, "half")
-    if name == "roundup":
-        return "" if first is None else _round_to(first, digits, "up")
-    if name == "rounddown":
-        return "" if first is None else _round_to(first, digits, "down")
-    if name == "abs":
-        return "" if first is None else abs(first)
+    if name in ("round", "roundrc"):
+        return _php_round(args[0] if args else None, args[1] if len(args) > 1 else 0)  # type: ignore[arg-type]
+    if name in ("roundup", "rounddown"):
+        number, digits = (args[0] if args else None), (args[1] if len(args) > 1 else 0)
+        if number is None or number == "" or not php_is_integer(digits) or not php_is_numeric(number):
+            return math.nan
+        factor = _power_of_ten(-1 * php_to_number(digits))  # type: ignore[operator]
+        scaled = _divide(float(php_to_number(number)), factor)
+        if not math.isfinite(scaled):
+            return scaled
+        return float(math.ceil(scaled) if name == "roundup" else math.floor(scaled)) * factor
     if name == "sqrt":
-        return "" if first is None or first < 0 else math.sqrt(first)
+        value = float(number_at(0))
+        return math.nan if value < 0 or value != value else math.sqrt(value)
+    if name == "abs":
+        return _fit_integer(abs(number_at(0)))
+    if name in ("min", "max"):
+        found = _numeric_arguments(args)
+        if not found:
+            return math.nan
+        return (min if name == "min" else max)(found, key=lambda item: php_number(item))  # type: ignore[arg-type]
+    if name == "sum":
+        found = _numeric_arguments(args)
+        return _php_sum(found) if found else math.nan
+    if name == "mean":
+        found = _numeric_arguments(args)
+        return _divide_php(_php_sum(found), len(found)) if found else math.nan
+    if name == "median":
+        found = _numeric_arguments(args)
+        if not found:
+            return math.nan
+        ordered = sorted(php_number(item) for item in found)  # type: ignore[arg-type]
+        middle = len(ordered) // 2
+        return (ordered[middle] + ordered[middle - 1]) / 2 if len(ordered) % 2 == 0 else ordered[middle]
+    if name == "stdev":
+        found = _numeric_arguments(args)
+        if len(found) <= 1:
+            return math.nan
+        numbers = [float(php_number(item)) for item in found]  # type: ignore[arg-type]
+        mean = sum(numbers) / len(numbers)
+        return math.sqrt(sum((item - mean) ** 2 for item in numbers) / (len(numbers) - 1))
     if name == "datediff":
-        return _evaluate_date_difference(args, today)
+        if len(args) < 3:
+            return math.nan
+        first, second = text_at(0), text_at(1)
+        first = "" if first != "" and first in codes else first   # a missing data code is no date
+        second = "" if second != "" and second in codes else second
+        return _datediff(first, second, text_at(2), args[3] if len(args) > 3 else False, args[4] if len(args) > 4 else False, today, now or _no_clock)
     if name == "isnumber":
-        return _is_numeric_text(text_at(0))
+        return php_is_number_function(args[0] if args else None)
     if name == "isinteger":
-        return _INTEGER_TEXT.fullmatch(js_trim(text_at(0))) is not None
+        return php_is_integer(args[0] if args else None)
     if name == "isblankormissingcode":
-        return _is_blank(text_at(0))
+        return text_at(0) == "" or text_at(0) in codes
+    if name == "isblanknotmissingcode":
+        return text_at(0) == ""
+    if name == "ismissingcode":
+        return text_at(0) != "" and text_at(0) in codes
+    if name == "hasmissingcode":
+        listed = text_at(1).replace(" ", "").split(",")
+        return text_at(0) != "" and text_at(0) in codes and text_at(0) in listed
     if name == "contains":
-        return text_at(1) in text_at(0)
+        return _bytes_of(text_at(1)).lower() in _bytes_of(text_at(0)).lower()   # stripos: ASCII case only
     if name == "not_contain":
-        return text_at(1) not in text_at(0)
+        return _bytes_of(text_at(1)).lower() not in _bytes_of(text_at(0)).lower()
     if name == "starts_with":
-        return text_at(0).startswith(text_at(1))
+        return text_at(1) == "" or _bytes_of(text_at(0)).lower().startswith(_bytes_of(text_at(1)).lower())
     if name == "ends_with":
-        return text_at(0).endswith(text_at(1))
+        return text_at(1) == "" or _bytes_of(text_at(0)).lower().endswith(_bytes_of(text_at(1)).lower())
     if name == "length":
-        return float(_utf16_length(text_at(0)))
-    if name == "left":
-        return text_at(0)[0 : _truncate(max(0.0, digits))]
-    if name == "right":
-        return text_at(0)[_truncate(-digits) :] if digits > 0 else ""
-    if name == "mid":
-        start = _to_number(args[1]) if len(args) > 1 else None
-        count = _to_number(args[2]) if len(args) > 2 else None
-        begin = max(0.0, (1.0 if start is None else start) - 1)
-        return text_at(0)[_truncate(begin) : _truncate(begin + max(0.0, 0.0 if count is None else count))]
+        return len(_bytes_of(text_at(0)))
+    if name in ("left", "right", "mid"):
+        raw = _bytes_of(text_at(0))   # substr works on bytes, and may cut a multibyte character in two
+        if name == "left":
+            count = args[1] if len(args) > 1 else None
+            return "" if not php_is_integer(count) or php_to_number(count) < 1 else _text_of(raw[: int(php_to_number(count))])  # type: ignore[arg-type]
+        if name == "right":
+            count = args[1] if len(args) > 1 else None
+            if not php_is_integer(count) or php_to_number(count) < 1 or php_to_number(count) > len(raw):  # type: ignore[arg-type]
+                return ""
+            return _text_of(raw[len(raw) - int(php_to_number(count)) :])  # type: ignore[arg-type]
+        start, count = (args[1] if len(args) > 1 else None), (args[2] if len(args) > 2 else None)
+        if not php_is_integer(start) or php_to_number(start) < 1 or not php_is_integer(count) or php_to_number(count) < 1:  # type: ignore[arg-type]
+            return ""
+        begin = int(php_to_number(start)) - 1  # type: ignore[arg-type]
+        return _text_of(raw[begin : begin + int(php_to_number(count))])  # type: ignore[arg-type]
     if name == "concat":
-        return "".join(_to_text(value) for value in args)
+        return _joined("".join("" if is_nan_null(value) else php_to_text(value) for value in args))
+    if name == "raw_value":   # internal: a field's value as stored (piping)
+        return php_to_text(args[0])
+    if name == "concat_ws":
+        if not args:
+            return ""
+        separator = php_to_text(args[0])
+        return _joined(separator.join(php_to_text(value) for value in args[1:] if value != "" and not is_nan_null(value)))
     if name == "lower":
-        return text_at(0).lower()
+        return _text_of(_bytes_of(text_at(0)).lower())   # strtolower: ASCII letters only
     if name == "upper":
-        return text_at(0).upper()
+        return _text_of(_bytes_of(text_at(0)).upper())
     if name == "trim":
-        return js_trim(text_at(0))
+        return _php_trim(text_at(0))
+    if name in ("year", "month", "day"):
+        text = text_at(0)
+        if text.lower() in ("now", "today"):
+            text = today()
+        if "-" not in text:
+            return math.nan
+        parts = text.split("-")
+        index = {"year": 0, "month": 1, "day": 2}[name]
+        if name == "day" and len(parts) > 2 and " " in parts[2]:
+            parts[2] = parts[2].split(" ")[0]
+        if index >= len(parts):
+            return math.nan
+        limit = {"year": (1, 9999), "month": (1, 12), "day": (1, 31)}[name]
+        part = parts[index]
+        return part if php_is_numeric(part) and php_is_integer(php_number(part)) and limit[0] <= _php_int(part) <= limit[1] else math.nan
+    if name == "mod":
+        if len(args) != 2 or not php_is_integer(args[0]) or not php_is_integer(args[1]):
+            return math.nan
+        dividend, divisor = int(php_to_number(args[0])), int(php_to_number(args[1]))  # type: ignore[arg-type]
+        return math.nan if divisor == 0 else int(math.fmod(dividend, divisor))
+    if name == "exponential":
+        if not args or not php_is_numeric(args[0]):
+            return math.nan
+        try:
+            return math.exp(float(php_to_number(args[0])))
+        except OverflowError:
+            return math.inf
+    if name in ("log", "logrc"):
+        if len(args) > 1 and php_is_numeric(args[1]):
+            base = float(php_to_number(args[1]))
+            if base <= 0:
+                raise PhpError("log(): base must be greater than 0")  # a ValueError in PHP 8
+        else:
+            base = math.e
+        if not args or args[0] in ("", None, 0, "0") or args[0] is False:
+            return math.nan
+        number = float(php_to_number(args[0]))
+        if not number > 0 or base == 1:
+            return math.nan
+        if base == 2:  # PHP's log() takes log2 and log10 for these two bases, which is exact at their powers
+            return math.log2(number)
+        if base == 10:
+            return math.log10(number)
+        return math.log(number) / math.log(base)
+    if name in ("pow", "powrc"):
+        if len(args) < 2:
+            if name == "powrc":
+                return math.nan
+            raise PhpError("pow(): too few arguments")
+        if not php_is_numeric(args[0]) or not php_is_numeric(args[1]):
+            return math.nan if name == "powrc" else _arithmetic("^", args[0], args[1])
+        return _power_php(php_to_number(args[0]), php_to_number(args[1]))
+    if name == "dayoftheweek":
+        text = text_at(0)
+        if text.lower() in ("today", "now"):
+            text = today()
+        try:
+            return datetime.date.fromisoformat(text[:10]).isoweekday()
+        except ValueError:
+            return math.nan
+    if name == "calctext":
+        return args[0] if args else ""
+    if name == "calcdate":
+        return _calcdate(text_at(0), args[1] if len(args) > 1 else "", text_at(2) if len(args) > 2 else "d", text_at(3) if len(args) > 3 else "date", today, now or _no_clock)
+    if name == "find":
+        position = _bytes_of(text_at(1)).lower().find(_bytes_of(text_at(0)).lower())   # a position in bytes
+        return 0 if position < 0 else position + 1
+    if name == "replace_text":
+        return _text_of(_bytes_of(text_at(0)).replace(_bytes_of(text_at(1)), _bytes_of(text_at(2)))) if text_at(1) != "" else text_at(0)
     return _UNSUPPORTED
 
 
-def _evaluate_binary(operator: str, left: LogicValue, right: LogicValue) -> LogicValue:
-    if operator in ("and", "or"):
-        a = _to_truth(left)
-        b = _to_truth(right)
-        decisive = operator == "or"
-        if a is decisive or b is decisive:
-            return decisive
-        if a is None or b is None:
-            return None
-        return not decisive
-    if left is None or right is None:
-        return None
-    if operator in ("+", "-", "*", "/", "^"):
-        a = _to_number(left)
-        b = _to_number(right)
-        if a is None or b is None:
-            return ""
-        if operator == "+":
-            result = a + b
-        elif operator == "-":
-            result = a - b
-        elif operator == "*":
-            result = a * b
-        elif operator == "/":
-            result = _divide(a, b)
-        else:
-            result = _power(a, b)
-        return result if math.isfinite(result) else ""
-    return _compare_values(operator, _to_text(left), _to_text(right))
+def _bytes_of(text: str) -> bytes:
+    """PHP strings are bytes. Text that REDCap cut inside a multibyte character holds the stray bytes as lone surrogates
+    (``surrogateescape``), so they survive being compared, measured and put back together."""
+    return text.encode("utf-8", "surrogateescape")
+
+
+def _text_of(raw: bytes) -> str:
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def _has_stray_bytes(text: str) -> bool:
+    return isinstance(text, str) and any("\udc80" <= character <= "\udcff" for character in text)
+
+
+def _joined(text: str) -> str:
+    """Text whose stray bytes may now complete a character (``concat(left(x,1), mid(x,2,1))``), as PHP's byte string would."""
+    return _text_of(_bytes_of(text)) if _has_stray_bytes(text) else text
+
+
+def _has_unary_plus(node: "LogicExpression") -> bool:
+    # an explicit stack, not recursion: a long chain of terms is deeper than the recursion limit
+    pending: List["LogicExpression"] = [node]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, _Unary):
+            if current.operator == "+":
+                return True
+            pending.append(current.operand)
+        elif isinstance(current, _Binary):
+            pending.extend((current.left, current.right))
+        elif isinstance(current, _Call):
+            pending.extend(current.args)
+    return False
+
+
+def _walk(expression: "LogicExpression") -> Iterator["LogicExpression"]:
+    """Every node of a parsed expression."""
+    pending: List["LogicExpression"] = [expression]
+    while pending:
+        current = pending.pop()
+        yield current
+        if isinstance(current, _Unary):
+            pending.append(current.operand)
+        elif isinstance(current, _Binary):
+            pending.extend((current.left, current.right))
+        elif isinstance(current, _Call):
+            pending.extend(current.args)
+
+
+def references_unknown_event(text: str, known_events: "frozenset[str]") -> bool:
+    """Whether the equation names an event the project does not have (``[nothere][a]``). REDCap's ``LogicParser`` throws for it ("Cannot find ID of this
+    event name", LogicParser.php 299-302; the name may hold ``event-name``, as in ``[previous-event-name]``), so ``Calculate`` drops the calculated field."""
+    return any(
+        isinstance(node, _Field) and node.ref.event and node.ref.event not in known_events and "event-name" not in node.ref.event
+        for node in _walk(parse_logic(text))
+    )
+
+
+#: Smart variables nothing pipes into a calculation: REDCap's ``Calculate`` refuses an equation that holds one (Calculate.php 285-296, 415-418; ``php-oracle/README.md``).
+_REFUSED_SMART_VARIABLES = frozenset({"arm-name", "is-instance"})
+
+
+def calculation_refusal(text: str, known_events: "frozenset[str]") -> Optional[str]:
+    """Why REDCap's calculation parser refuses this equation (it then drops the calculated field, so it has no value in any record), or None:
+    ``syntax`` (it does not parse), ``unknown-event`` (``references_unknown_event``) or ``unsupported-smart-variable`` (``[arm-name]``, ``[is-instance]``).
+    Judged from the text alone, never from a record."""
+    expression = parse_logic(text)
+    if isinstance(expression, _Syntax):
+        return "syntax"
+    if references_unknown_event(text, known_events):
+        return "unknown-event"
+    if any(isinstance(node, _Smart) and node.name in _REFUSED_SMART_VARIABLES for node in _walk(expression)):
+        return "unsupported-smart-variable"
+    return None
+
+
+def _protected_call(node: "LogicExpression") -> bool:
+    """A comparison of one of REDCap's own functions with '' is left alone (replaceEqualNull protects ``func(…) = ''``); ``if`` is not
+    protected, and neither is a call with another call or a parenthesis in its arguments (the protecting pattern stops at the first ``)``)."""
+    return isinstance(node, _Call) and node.name != "if" and all(isinstance(argument, (_Field, _Text, _Number, _Boolean, _Smart)) for argument in node.args)
+
+
+_KNOWN_FUNCTIONS = frozenset(
+    "if round roundrc roundup rounddown sqrt abs min max sum mean median stdev datediff isnumber isinteger isblankormissingcode "
+    "isblanknotmissingcode ismissingcode hasmissingcode contains not_contain starts_with ends_with length left right mid concat concat_ws "
+    "lower upper trim find replace_text year month day mod exponential log logrc pow powrc dayoftheweek calctext calcdate raw_value".split()
+)
+
+
+def _power_result(base: float, exponent: float) -> float:
+    """``base ** exponent`` with PHP's answers where Python raises or goes complex: INF on overflow and on 0 to a negative power, NaN for a
+    negative base with a fractional exponent."""
+    try:
+        result = base ** exponent
+    except (OverflowError, ZeroDivisionError):
+        return math.inf
+    return math.nan if isinstance(result, complex) else result
+
+
+def _power_php(base: Union[int, float], exponent: Union[int, float]) -> Union[int, float]:
+    """PHP's ``pow``: an int to a non-negative int power stays an int while it fits, otherwise the float power."""
+    if isinstance(base, int) and isinstance(exponent, int) and exponent >= 0:
+        if abs(base) <= 1 or exponent * max(abs(base).bit_length() - 1, 1) <= 64:   # small enough to compute exactly
+            return _fit_integer(base ** exponent)
+    return _power_result(float(base), float(exponent))
+
+
+def _arithmetic(operator: str, left: PhpValue, right: PhpValue) -> PhpValue:
+    if operator == "^":
+        for operand in (left, right):  # a blank or non-numeric text under `^` is NaN, as REDCap's own power function has it (not a TypeError)
+            if isinstance(operand, str) and not php_is_numeric(operand):
+                return math.nan
+    a, b = php_to_number(left), php_to_number(right)
+    if operator == "+":
+        return _fit_integer(a + b)
+    if operator == "-":
+        return _fit_integer(a - b)
+    if operator == "*":
+        return _fit_integer(a * b)
+    if operator == "/":
+        return _divide_php(a, b)
+    return _power_php(a, b)
+
+
+_BRANCH_THREW = object()
 
 
 class _EvaluationContext:
@@ -818,18 +1384,46 @@ class _EvaluationContext:
         if name not in self.unsupported:
             self.unsupported.append(name)
 
+    def missing_codes(self) -> frozenset:
+        """The project's missing data codes, when the lookup knows them."""
+        supply = getattr(self.lookup, "missing_codes", None)
+        return frozenset(supply()) if supply is not None else frozenset()
 
-def _evaluate_node(node: LogicExpression, context: _EvaluationContext) -> LogicValue:
-    if isinstance(node, (_Number, _Text)):
+    def is_blank_literal(self, node: "LogicExpression") -> bool:
+        """Is ``node`` the literal ``''``, or a reference REDCap's piping replaced by one (the lookup's optional ``replaced_by_blank_literal``)?"""
+        if isinstance(node, _Text):
+            return node.value == ""
+        probe = getattr(self.lookup, "replaced_by_blank_literal", None)
+        return isinstance(node, _Field) and probe is not None and bool(probe(node.ref))
+
+    def wraps_null(self, node: "LogicExpression") -> bool:
+        """Is ``node`` a field REDCap wraps in ``chkNull`` (numeric validation, calc, yes/no, numeric choices, a checkbox option)?"""
+        if not isinstance(node, _Field):
+            return False
+        probe = getattr(self.lookup, "chk_null", None)
+        return bool(probe(node.ref)) if probe is not None else False
+
+
+def _evaluate_node(node: LogicExpression, context: _EvaluationContext):
+    """A PHP value, or None when an input is unknown. Raises PhpError where PHP would throw."""
+    if isinstance(node, _Number):
+        return node.value
+    if isinstance(node, _Text):
+        return node.value
+    if isinstance(node, _Boolean):
         return node.value
     if isinstance(node, _Syntax):
         context.mark_unsupported("syntax")
         return None
+    if isinstance(node, _Fail):
+        raise PhpError("chained comparison")
     if isinstance(node, _Field):
         value = context.lookup.field(node.ref)
-        if value is None and node.ref.name not in context.missing:
-            context.missing.append(node.ref.name)
-        return value
+        if value is None:
+            if node.ref.name not in context.missing:
+                context.missing.append(node.ref.name)
+            return None
+        return chk_null(value) if context.wraps_null(node) else value
     if isinstance(node, _Smart):
         return context.lookup.smart(node.name)
     if isinstance(node, _Unary):
@@ -837,85 +1431,250 @@ def _evaluate_node(node: LogicExpression, context: _EvaluationContext) -> LogicV
         if operand is None:
             return None
         if node.operator == "not":
-            truth = _to_truth(operand)
-            return None if truth is None else not truth
-        number = _to_number(operand)
-        if number is None:
-            return ""
-        return -number if node.operator == "-" else number
+            return not php_truth(operand)
+        number = php_to_number(operand)
+        return _fit_integer(-number) if node.operator == "-" else number
     if isinstance(node, _Binary):
+        operator = node.operator
         left = _evaluate_node(node.left, context)
+        if operator in ("and", "or"):
+            decisive = operator == "or"
+            if left is not None and php_truth(left) is decisive:
+                return decisive
+            try:
+                right = _evaluate_node(node.right, context)
+            except PhpError:
+                if left is None and decisive:
+                    return None  # REDCap's `||` is lazy: the unknown left side may have settled it before the right one threw
+                raise
+            if right is not None and php_truth(right) is decisive:
+                return decisive
+            return None if left is None or right is None else not decisive
         right = _evaluate_node(node.right, context)
-        return _evaluate_binary(node.operator, left, right)
+        if left is None or right is None:
+            return None
+        if operator in ("+", "-", "*", "/", "^"):
+            return _arithmetic(operator, left, right)
+        # `[field] = ''` asks whether the field is blank (REDCap rewrites it to is_nan_null)
+        if operator in ("=", "<>"):
+            for other_node, literal_node, other_value in ((node.left, node.right, left), (node.right, node.left, right)):
+                if context.is_blank_literal(literal_node) and not _protected_call(other_node):
+                    blank = is_nan_null(other_value)
+                    return blank if operator == "=" else not blank
+        if operator in ("<", ">", "<=", ">="):
+            # REDCap rewrites a '' next to a field into the text 'NaN' (replaceEqualNull)
+            if context.is_blank_literal(node.right) and not isinstance(node.left, _Call):
+                right = "NaN"
+            elif context.is_blank_literal(node.left) and not isinstance(node.right, _Call):
+                left = "NaN"
+        if context.wraps_null(node.left) and context.wraps_null(node.right):
+            return _compare_null_safe(operator, left, right)
+        return _compare(operator, left, right)
     if isinstance(node, _Call):
-        values = [_evaluate_node(argument, context) for argument in node.args]
         if node.name == "if":
-            if len(values) != 3:
+            if len(node.args) != 3:
                 context.mark_unsupported("if")
                 return None
-            condition = _to_truth(values[0])
-            if condition is True:
-                return values[1]
-            if condition is False:
-                return values[2]
-            # Unknown condition: still decided when both branches agree.
-            return values[1] if values[1] is not None and _strictly_equal(values[1], values[2]) else None
-        # Probe with no arguments to learn whether the function name is known at all.
-        today = _today_of(context.lookup)
-        if _evaluate_call(node.name, [], today) is _UNSUPPORTED:
+            condition = _evaluate_node(node.args[0], context)
+            if condition is None:
+                # the condition is unknown, so either branch may be the one taken: a branch that throws only matters if it is taken
+                outcomes = []
+                for branch in (node.args[1], node.args[2]):
+                    try:
+                        outcomes.append(_evaluate_node(branch, context))
+                    except PhpError:
+                        outcomes.append(_BRANCH_THREW)
+                first, second = outcomes
+                if first is _BRANCH_THREW and second is _BRANCH_THREW:
+                    raise PhpError("both branches throw")
+                if first is _BRANCH_THREW or second is _BRANCH_THREW:
+                    return None
+                return first if first is not None and type(first) is type(second) and first == second else None
+            return _evaluate_node(node.args[1] if php_truth(condition) else node.args[2], context)
+        raw_fields = node.name in ("isblankormissingcode", "isblanknotmissingcode", "ismissingcode", "hasmissingcode", "raw_value")
+        values = [
+            (context.lookup.field(argument.ref) if raw_fields and isinstance(argument, _Field) else _evaluate_node(argument, context))
+            for argument in node.args
+        ]
+        for argument, value in zip(node.args, values):
+            if value is None and isinstance(argument, _Field) and argument.ref.name not in context.missing:
+                context.missing.append(argument.ref.name)
+        if node.name not in _KNOWN_FUNCTIONS:
             context.mark_unsupported(node.name)
             return None
         if any(value is None for value in values):
             return None
-        return _evaluate_call(node.name, values, today)
+        values = _convert_datediff_literals(node, values, context)
+        try:
+            return _evaluate_call(node.name, values, _today_of(context.lookup), context.missing_codes(), _now_of(context.lookup))
+        except Undecided as declined:  # e.g. 'now' with no moment to read: the answer waits for the clock, it is not midnight
+            context.mark_unsupported(declined.construct)
+            return None
     raise TypeError("unknown node")
 
 
-def evaluate_logic(expression: LogicExpression, lookup: LogicLookup) -> LogicResult:
-    """Evaluate a parsed expression with Kleene three-valued logic."""
+_DAY_FIRST_LITERAL = re.compile(r"([0-9]{2})-([0-9]{2})-([0-9]{4})((?: .*)?)", re.DOTALL)
+_DATE_ORDERS = ("dmy", "mdy")
+
+
+def _convert_datediff_literals(node: "_Call", values: List[PhpValue], context: _EvaluationContext) -> List[PhpValue]:
+    """A literal date written ``dd-mm-yyyy`` / ``mm-dd-yyyy`` (with or without a time) inside datediff is read in the format its fourth
+    argument names, else in the format of the date field it is compared with (``[ddmy]`` is day first, so is the literal)."""
+    if node.name != "datediff" or len(values) < 2:
+        return values
+    named = php_to_text(values[3]).lower() if len(values) > 3 else ""
+    order_of = getattr(context.lookup, "date_order", None)  # optional: the lookup says how a date field is written ('dmy', 'mdy', 'ymd')
+    converted = list(values)
+    for index in (0, 1):
+        literal = node.args[index]
+        if not isinstance(literal, _Text):
+            continue
+        date_format = named if named in _DATE_ORDERS else ""
+        other = node.args[1 - index]
+        if not date_format and order_of is not None and isinstance(other, _Field):
+            inferred = order_of(other.ref)
+            date_format = inferred if inferred in _DATE_ORDERS else ""
+        match = _DAY_FIRST_LITERAL.fullmatch(str(values[index]))
+        if date_format and match:
+            first, second, year, rest = match.groups()
+            day, month = (first, second) if date_format == "dmy" else (second, first)
+            converted[index] = "%s-%s-%s%s" % (year, month, day, rest)
+    return converted
+
+
+def _contains_failure(node: LogicExpression) -> bool:
+    if isinstance(node, _Fail):
+        return True
+    if isinstance(node, _Unary):
+        return _contains_failure(node.operand)
+    if isinstance(node, _Binary):
+        return _contains_failure(node.left) or _contains_failure(node.right)
+    if isinstance(node, _Call):
+        return any(_contains_failure(argument) for argument in node.args)
+    return False
+
+
+def evaluate_logic(expression: LogicExpression, lookup: LogicLookup) -> "LogicResult":
+    """Evaluate a parsed expression as REDCap's server would, with None for a value that is not known (three-valued ``and``/``or``).
+
+    Where PHP throws (division by zero, arithmetic on text) REDCap's answer is ``false``, and so is this."""
     context = _EvaluationContext(lookup)
-    value = _evaluate_node(expression, context)
-    return LogicResult(value, context.missing if value is None else [], list(context.unsupported))
+    try:
+        with _deep_recursion():
+            if _contains_failure(expression):  # PHP refuses the whole expression when it is compiled, short-circuiting or not
+                raise PhpError("chained comparison")
+            value = _evaluate_node(expression, context)
+    except PhpError:
+        return LogicResult(False, [], list(context.unsupported))
+    except InvalidClock:
+        raise
+    except Exception:  # noqa: BLE001 - last resort: one expression's surprise (too deep, out of range) must not abort the others
+        context.mark_unsupported("evaluation")
+        return LogicResult(None, [], list(context.unsupported))
+    return LogicResult(value, context.missing if value is None else [], list(context.unsupported))  # type: ignore[arg-type]
 
 
 def evaluate_condition(text: str, lookup: LogicLookup) -> ConditionResult:
-    """Parse and evaluate ``text`` as a condition. Empty / whitespace-only text is true (no condition)."""
-    if js_trim(text) == "":
+    """Parse and evaluate ``text`` as a condition, as REDCap does: true unless the result is ``false`` itself, so a number or
+    text result (``0``, ``''``) is *true*. Empty / whitespace-only text is true (no condition)."""
+    if _php_trim(text) == "":
         return ConditionResult(True, [], [])
     outcome = evaluate_logic(parse_logic(text), lookup)
-    return ConditionResult(_to_truth(outcome.value), outcome.missing, outcome.unsupported)
+    return ConditionResult(None if outcome.value is None else outcome.value is not False, outcome.missing, outcome.unsupported)
 
 
-def evaluate_value(text: str, lookup: LogicLookup) -> Tuple[Optional[str], List[str]]:
-    """Parse and evaluate ``text`` as an expression (a calculation).
+def evaluate_value(text: str, lookup: LogicLookup, calculated: bool = False) -> Tuple[Optional[str], List[str]]:
+    """Parse and evaluate ``text`` as an expression and return its value as PHP would print it (``@CALCTEXT``: NaN prints as ``NAN``, a
+    failure as ``false``, which prints as nothing), or None when it cannot be decided yet, and the constructs that could not be evaluated."""
+    expression = parse_logic(text)
+    # ``calculated``: the text is a ``@CALCTEXT`` / ``@CALCDATE`` equation, which gets the same "+" rewrite as a calc field (a sign is a PHP syntax error)
+    outcome = LogicResult(False, [], []) if calculated and _has_unary_plus(expression) else evaluate_logic(expression, lookup)
+    if outcome.value is None:
+        return None, outcome.unsupported
+    if _has_stray_bytes(outcome.value):   # a multibyte character cut in two: REDCap stores invalid UTF-8, which text here cannot hold
+        return None, outcome.unsupported + ["invalid-utf8"]
+    return php_to_text(outcome.value), outcome.unsupported
 
-    Returns its value as text (a number as JavaScript prints it; blank text when the inputs are blank or not numbers), or None when
-    it cannot be decided yet, and the constructs that could not be evaluated.
-    """
-    outcome = evaluate_logic(parse_logic(text), lookup)
-    return (None if outcome.value is None else _to_text(outcome.value)), outcome.unsupported
+
+def evaluate_calculation(text: str, lookup: LogicLookup) -> Tuple[Optional[str], List[str]]:
+    """What REDCap stores for a calculated field with this equation: the number, as PHP prints it, else blank (a failed or NaN or
+    non-numeric result, and true/false, are blank). None when it cannot be decided yet."""
+    expression = parse_logic(text)
+    # every "+" of an equation is rewritten to "*1+1*" before REDCap runs it (against JavaScript concatenation), so a sign (``+5``) is a PHP syntax error
+    outcome = LogicResult(False, [], []) if _has_unary_plus(expression) else evaluate_logic(expression, lookup)
+    value = outcome.value
+    if value is None:
+        return None, outcome.unsupported
+    if isinstance(value, bool) or _is_nan(value) or not php_is_numeric(value):
+        return "", outcome.unsupported
+    return php_to_text(value), outcome.unsupported   # a numeric text is stored as it is (``is_numeric($parseVar) ? $parseVar : ''``, LogicParser.php 349)
 
 
 _BRACKET_RUN = re.compile(r"(?:\[[^\[\]]*\])+")
 
 
-def piped_text_expression(text: str) -> str:
+def _piped_text_expression(text: str, events: Optional[frozenset] = None, checkboxes: Optional[frozenset] = None, fields: Optional[frozenset] = None,
+                          missing_labels: Optional[Dict[str, str]] = None, choice_labels: Optional[Dict[str, Dict[str, str]]] = None, first_event: Optional[str] = None,
+                          rewrite: Optional[Callable[[str, List[str]], Optional[List[str]]]] = None) -> str:
     """Text with ``[field]`` references in it (piping, as in ``@DEFAULT='ID-[event][field]'``) as an expression that builds it:
     ``concat("ID-", [event][field])``.
 
     Evaluating that with the ordinary evaluator pipes the values in, and an input that is not known makes the whole text unknown, so
     event prefixes, smart variables and missing-input tracking all behave as in any other logic.
+
+    One scan emits the pieces: the literal text between references, and one piece per reference. ``rewrite(run, tokens)``, when given, may
+    take over a reference: it returns the pieces for it (as expressions), or None to leave it to the ordinary handling.
     """
 
     def quote(literal: str) -> str:
         return '"' + literal.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
+    def missing_code_labels(reference: str, otherwise: str) -> str:
+        """``otherwise``, unless ``reference`` holds a missing data code: then that code's label (piping writes the label)."""
+        for code, label in reversed(list((missing_labels or {}).items())):
+            otherwise = "if(hasmissingcode(%s, %s), %s, %s)" % (reference, quote(code), quote(label), otherwise)
+        return otherwise
+
+    def reference_piece(run: str, tokens: List[str]) -> str:
+        # a checkbox option is written as its label; a missing data code as its label; a name that is no field stays as written (all checked against REDCap)
+        if events is not None and len(tokens) == 2 and tokens[0] not in events and not tokens[0].isdigit() and "-" not in tokens[0]:
+            if first_event is None:
+                return "unsupported_piping()"
+            tokens = [first_event, tokens[1]]   # an unknown event name in piping means the project's first event (checked against REDCap)
+            run = "".join("[%s]" % token for token in tokens)
+        raw_code = bool(tokens) and tokens[-1].endswith(":value")
+        if raw_code:
+            tokens = tokens[:-1] + [tokens[-1][: -len(":value")]]
+        name_only = tokens[-1] if tokens else ""
+        if fields is not None and tokens and "-" not in tokens[-1] and "(" not in tokens[-1] and not tokens[-1].isdigit() and tokens[-1] not in fields:
+            return quote(run)
+        if choice_labels and not raw_code and name_only in choice_labels and "(" not in name_only:
+            reference = "".join("[%s]" % token for token in tokens)
+            if checkboxes is not None and name_only in checkboxes:   # [cb]: the labels of the boxes that are ticked, joined with ", "
+                parts = ["if(%s = 1, %s, '')" % ("".join("[%s]" % token for token in tokens[:-1]) + "[%s(%s)]" % (name_only, code), quote(label)) for code, label in choice_labels[name_only].items()]
+                return "concat_ws(', ', %s)" % ", ".join(parts)
+            expression = "raw_value(%s)" % reference
+            for code, label in reversed(list((choice_labels[name_only]).items())):
+                expression = "if(%s = %s, %s, %s)" % (reference, quote(code), quote(label), expression)
+            return missing_code_labels(reference, expression)
+        reference = "".join("[%s]" % token for token in tokens)
+        if checkboxes is not None and tokens and re.fullmatch(r"[a-z][a-z0-9_]*\([^()]+\)", tokens[-1]) and tokens[-1].split("(")[0] in checkboxes:
+            return "if(%s = 1, 'Checked', 'Unchecked')" % reference
+        if missing_labels and not raw_code and fields is not None and tokens[-1] in fields:
+            return missing_code_labels(reference, "raw_value(%s)" % reference)
+        if tokens and tokens[-1] in (fields or ()) and "-" not in tokens[-1]:
+            return "raw_value(%s)" % reference   # piping writes the value as stored, not as a number
+        return reference
+
     pieces: List[str] = []
     end = 0
     for match in _BRACKET_RUN.finditer(text):
+        run = match.group(0)
+        tokens = re.findall(r"\[([^\[\]]*)\]", run)
+        taken = rewrite(run, tokens) if rewrite is not None else None
         if match.start() > end:
             pieces.append(quote(text[end : match.start()]))
-        pieces.append(match.group(0))
+        pieces.extend(taken if taken is not None else [reference_piece(run, tokens)])
         end = match.end()
     if end < len(text):
         pieces.append(quote(text[end:]))
