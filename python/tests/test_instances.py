@@ -1,7 +1,7 @@
 """Repeating instruments and events: references to instances, and visibility per instance.
 
 There is no TypeScript reference for these (the TypeScript engine has no instances), so these tests are the specification, written as
-examples. The semantics follow REDCap's documented behaviour as understood so far and have not yet been checked against REDCap itself.
+examples. The exploring (non-complete) semantics; the ones checked against REDCap itself are in test_redcap_vectors.py.
 """
 
 import json
@@ -14,14 +14,14 @@ EVENT = "baseline_arm_1"
 
 
 def field(variable, form, branching="", annotation="", type="text"):
-    return {"variable": variable, "type": type, "form": form, "branching": branching, "annotation": annotation}
+    return {"variable": variable, "type": type, "form": form, "branching": branching, "annotation": annotation, "validation": "", "choices": []}
 
 
 def project(fields, forms=("demo", "visit"), repeating_instruments=(("visit", EVENT),), events=None):
     return {
         "forms": [{"id": form} for form in forms],
         "fields": fields,
-        "formLogic": [],
+        "formLogic": [], "missingDataCodes": [],
         "events": events if events is not None else [{"id": EVENT, "label": "Baseline", "arm": "1", "armName": "Arm 1", "forms": list(forms)}],
         "repeatingInstruments": [{"form": form, "event": event} for form, event in repeating_instruments],
     }
@@ -144,6 +144,29 @@ class RepeatingInstrument(unittest.TestCase):
         self.assertEqual(json.loads(self.engine.evaluate_json(text))["results"]["symptom_detail#2"]["state"], "hidden")
 
 
+class CurrentInstanceWhereNothingRepeats(unittest.TestCase):
+    """A longitudinal project with nothing repeating: REDCap's piping puts a literal '' where ``[a][current-instance]`` stood (redcap_norepeat_vectors.json)."""
+
+    ENGINE = Engine({
+        "forms": [{"id": "demo"}],
+        "fields": [{**field("record_id", "demo"), "validation": ""}, {**field("a", "demo"), "validation": "number"}] + [
+            field("p%d" % index, "demo", branching=logic) for index, logic in enumerate(
+                ["[a][current-instance] = ''", "[a][current-instance] = 5", "[a][current-instance] + 1", "[a][current-instance] = [a]", "[a] = 5"])],
+        "formLogic": [], "missingDataCodes": [],
+        "events": [{"id": EVENT, "label": "Baseline", "arm": "1", "armName": "Arm 1", "forms": ["demo"]}],
+    })
+
+    def states(self, values):
+        context = {"event": EVENT, "complete": True, "record": "n1", "values": {EVENT: values}, "today": "2024-02-29"}
+        return {key: info["state"] for key, info in self.ENGINE.evaluate(context).items() if key.startswith("p")}
+
+    def test_the_reference_is_blank_whatever_the_field_holds(self):
+        self.assertEqual(self.states({"a": "5"}), {"p0": "shown", "p1": "hidden", "p2": "hidden", "p3": "hidden", "p4": "shown"})
+
+    def test_a_blank_field_equals_it(self):
+        self.assertEqual(self.states({})["p3"], "shown")
+
+
 class WithoutInstances(unittest.TestCase):
     """A context with no instances behaves as it always did, repeating form or not."""
 
@@ -207,6 +230,60 @@ class OtherRepeatingShapes(unittest.TestCase):
         in_e2 = states(engine, {"event": "e2", "values": {}, "instances": {"e2": {"visit": {"1": {"symptom": "0"}, "2": {"symptom": "1"}}}}})
         self.assertEqual([in_e2["detail#1"], in_e2["detail#2"]], ["hidden", "shown"])
 
+
+class RequiredEnvironment(unittest.TestCase):
+    def test_lists_what_depends_on_the_session(self):
+        engine = Engine(project([field("a", "demo", "[user-name] = 'x'"), field("b", "demo", "[event-name] = 'e'", annotation="@DEFAULT='[user-fullname]'"), field("c", "visit", "[project-id] = 1")]))
+        self.assertEqual(engine.required_environment(), ["project-id", "user-fullname", "user-name"])
+
+    def test_derived_names_are_not_listed_but_a_real_one_is(self):
+        # [previous-event-label] and friends are derived from the event list; [event-1], [is-instance] and [arm-name] are piped by nothing
+        logic = "[previous-event-label] = 'x' or [first-event-label] = [last-event-label] or [event-1] = '' or [is-instance] = '' or [arm-name] = ''"
+        engine = Engine(project([field("a", "demo", logic + " and [record-dag-name] = 'north'"), field("b", "visit", "[next-event-label] = [event-id]")]))
+        self.assertEqual(engine.required_environment(), ["event-id", "record-dag-name"])
+
+
+class InstallationEnvironment(unittest.TestCase):
+    def test_set_once_for_the_installation(self):
+        fields = [field("a", "demo", "[user-name] = 'alice' and [project-id] = 12 and [user-role-label] = ''")]
+        context = {"event": EVENT, "values": {EVENT: {}}, "complete": True}
+        self.assertEqual(states(Engine(project(fields)), context)["a"], "unknown")
+        self.assertEqual(states(Engine(project(fields), environment={"user-name": "alice", "project-id": "12"}), context)["a"], "shown")
+        self.assertEqual(Engine(project(fields)).required_environment(), ["project-id", "user-name"])
+
+    def test_a_call_gives_its_values_plain_and_they_win_over_the_installations(self):
+        fields = [field("a", "demo", "[user-name] = 'alice' and [project-id] = 12")]
+        engine = Engine(project(fields), environment={"user-name": "bob", "project-id": "12"})
+        context = {"event": EVENT, "record": "1", "values": {EVENT: {}}, "today": "2024-02-29"}
+        self.assertEqual(engine.evaluate_browser(context)["pages"]["demo"]["a"]["state"], "hidden")   # the installation's bob
+        given = {**context, "environment": {"user-name": "alice"}}   # plain, as the constructor's are: quoted by the engine, not by the caller
+        self.assertEqual(engine.evaluate_browser(given)["pages"]["demo"]["a"]["state"], "shown")
+
+
+class NeighbouringInstances(unittest.TestCase):
+    def setUp(self):
+        self.engine = Engine(project([
+            field("rep", "visit"),
+            field("previous_blank", "visit", branching="[previous-instance] = ''"),
+            field("next_blank", "visit", branching="[next-instance] = ''"),
+            field("next_is_two", "visit", branching="[next-instance] = 2"),
+        ], forms=("visit",)))
+
+    def context(self, numbers):
+        return {"event": EVENT, "complete": True, "values": {EVENT: {}},
+                "instances": {EVENT: {"visit": {number: {"rep": "x"} for number in numbers}}}}
+
+    def test_a_gap_makes_the_neighbour_blank(self):
+        result = self.engine.evaluate(self.context([1, 3]))
+        self.assertEqual(result["previous_blank#3"]["state"], "shown")  # instance 2 does not exist
+        self.assertEqual(result["next_blank#1"]["state"], "shown")
+        self.assertEqual(result["next_is_two#1"]["state"], "hidden")
+
+    def test_consecutive_instances_are_each_others_neighbours(self):
+        result = self.engine.evaluate(self.context([1, 2, 3]))
+        self.assertEqual(result["next_is_two#1"]["state"], "shown")
+        self.assertEqual(result["previous_blank#3"]["state"], "hidden")
+        self.assertEqual(result["next_blank#3"]["state"], "shown")
 
 if __name__ == "__main__":
     unittest.main()
