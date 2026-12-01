@@ -7,7 +7,7 @@ see ``php-oracle/README.md``.
 
 What is checked: branching logic (``REDCap::evaluateLogic``, the server's own reading of it: true unless the result is ``false``),
 calculated fields (``Calculate::calculateMultipleFields``), ``@CALCTEXT``/``@CALCDATE``/``@IF``, the value a drawn form puts in a field for ``@DEFAULT`` (only when the form has no data) and ``@SETVALUE`` (``Piping::replaceVariablesInLabel``), form display logic
-(``FormDisplayLogic::getEventFormsState``), field and event and instance references, and smart variables. Not covered: ``@HIDDEN`` and the other tags that only change how a field is drawn.
+(``FormDisplayLogic::getEventFormsState``), field and event and instance references, and smart variables. Not covered here: the tags that only change how a field is drawn (``@HIDDEN`` itself is checked in ``test_redcap_tag_vectors.py``).
 """
 
 import collections
