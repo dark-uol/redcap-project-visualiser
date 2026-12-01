@@ -21,6 +21,12 @@ Dependencies detected: branching logic, calculated fields, piping in labels/note
 
 Field embedding edges point from the host field to the embedded field, because hiding the host hides what is embedded.
 
+## Hosting
+The app is static (`dist/`, deployed to GitHub Pages under `BASE_PATH`). The first visit downloads the self-hosted Pyodide runtime from `dist/pyodide/`: `pyodide.asm.wasm` (9.6 MB raw, about 2.8 MB brotli, 3.5 MB gzip), `python_stdlib.zip` (2.5 MB, already compressed) and `pyodide.asm.mjs` (1.25 MB raw, 0.2 MB brotli); the built `index.html` carries `modulepreload`/`preload` hints for them that follow `BASE_PATH`. For a host you control:
+- Send `Cache-Control: public, max-age=31536000, immutable` for `/assets/*` (content-hashed) and `/pyodide/*` (pinned by the `pyodide` package version; change the file names or the path if you upgrade it without a cache bust). `npm run preview` does this.
+- Compress `application/wasm` (brotli or gzip), `text/javascript` and `application/json`; `vite preview` does not compress the wasm or zip.
+- Serve `.wasm` as `application/wasm`. GitHub Pages sets its own short cache lifetime and gzip, and its headers cannot be changed, so there is no `_headers` file here.
+
 ## Project layout
 - `src/main.tsx` – entry point; `src/store/` – app state (signals, memos, graph-render effect, actions), entry `index.ts`.
 - `src/components/` – Solid components (Toolbar, FileDrop, Sidebar, Workspace, GraphView, Detail, MatrixTab, AnalysisTab, DepsTab, FieldsTab, Legend, DownloadMenu).

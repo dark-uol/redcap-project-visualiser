@@ -43,13 +43,25 @@ the TS engine (`logic.ts`, the TS evaluator in `whatIf.ts`) once Python replaces
 ## Cold start
 
 First visit is about 5.5 MB compressed (wasm 2.8, stdlib zip 2.5, loader 0.2); estimated 0.5–1.5 s runtime start on
-desktop (**not measured**). Mitigations: start loading at page load, `modulepreload` the wasm, long-lived cache headers,
-and run in a Worker so nothing blocks the UI. Step 1 measures it.
+desktop. Mitigations (all in place): start loading at page load, `modulepreload`/`preload` hints for the wasm, the loader and the
+stdlib zip injected into the built `index.html` (`transformIndexHtml` in `vite.config.ts`, following `BASE_PATH`), long-lived cache headers
+(set by `vite preview`; documented under "Hosting" in the README, since GitHub Pages' headers cannot be changed), and a Worker so nothing blocks the UI.
+
+Measured (built `dist/` via `vite preview`, Chromium in the Browser pane, localhost so no network latency or bandwidth cost; each cold run on a
+never-visited port; sample project; the click was made as soon as the page was ready, about 0.15 s after navigation):
+- Raw sizes transferred, cold: wasm 9.60 MB, stdlib zip 2.55 MB, `pyodide.asm.mjs` 0.26 MB (gzipped by preview), app JS 58 KB, Python-engine chunk 117 KB, worker 117 KB.
+  `vite preview` does not compress the wasm; on a compressing host expect about 5.5 MB (brotli wasm 2.77 + zip 2.49 + loader 0.21). At 10 Mbit/s that is about 4.5 s
+  of download before Python can start; the localhost numbers below do not include it.
+- Cold cache, click "Load sample" at 0.15 s: first graph on screen at 1.17 s from navigation (two runs: 1.17 s, 1.17 s), so about 1.0 s from click to graph
+  (runtime start, parse and model in Python, layout, render). All three Pyodide files and the app were fetched in parallel from t = 10 ms.
+- Warm reload (HTTP cache, revalidated): click at 0.13 s, graph at 0.83 s (0.70 s from click). With the runtime already started, click to graph is about 0.13 s.
+- Main thread: no `longtask` entries (over 50 ms) in any run, and a `requestAnimationFrame` gap probe saw no gap over 50 ms in the warm run; the cold run showed one
+  304 ms gap beginning at the click frame, with no matching long task (likely compositing or the pane, not script; not isolated further). Pyodide start runs in the worker.
 
 Step 1 status: Pyodide now runs in a module Web Worker (`src/lib/pythonWorker.ts`, protocol in `pythonProtocol.ts`, runtime
 in `pythonRuntime.ts`, connector `pythonEngine.ts`), started from `main.tsx` at page load so the runtime loads while the
-user picks a file. Cold-start numbers are still **not measured**. The wasm is not `modulepreload`ed: the worker fetches it
-itself as soon as the page loads, and an `index.html` link would not follow `BASE_PATH`. `evaluate` is now async. Stale
+user picks a file. Cold-start numbers are in "Cold start" above. The worker fetches the wasm itself as soon as the page loads; the preload hints (a Vite
+`transformIndexHtml` hook that reads the resolved `base`) start the same downloads a little earlier. `evaluate` is now async. Stale
 replies: the client supports `latestOnly` per request kind, but `evaluate` does not use it yet, because the store's cache
 holds one request per event and dropping an older one would leave it unanswered; revisit with the `evaluate` resource in 2b.
 
@@ -63,7 +75,7 @@ method. The store's own tests (`VITEST`) keep using the in-process service, beca
 `Reading the project…`, `Building the dependency model…`, `Preparing the evaluation…` in the loading note.
 Measured in the dev server (unminified, localhost, browser cache warm, not a true cold cache), Chromium in the Browser pane: from page load,
 clicking "Load sample" at once, the first graph is on screen after about 1.1 s (Pyodide starting in the worker, parse and model in Python, layout
-and render); with the runtime already started, about 0.16 s from click to graph. A cold cache (5.5 MB first visit) is not measured here.
+and render); with the runtime already started, about 0.16 s from click to graph. The cold-cache measurements of the production build are under "Cold start".
 Accepted differences between the backends, all pinned in the test header: Python's edge rows in `node`/`link` carry the table's stable `id`;
 TypeScript throws for the whole-form neighbours of a bare form id or an instance id (the in-process service answers nothing, Python answers);
 conditions Python's evaluation does not judge itself (a field of a form the event does not use) are judged by the TypeScript evaluator in-process

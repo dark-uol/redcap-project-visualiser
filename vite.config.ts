@@ -24,8 +24,10 @@ const PYODIDE_FILES: Record<string, string> = {
 /** Serves the Pyodide runtime at /pyodide/ in development and copies it to dist/pyodide/ in a build. */
 function pyodideRuntime(): Plugin {
   const directory = dirname(createRequire(import.meta.url).resolve('pyodide/package.json')); // wherever node_modules is (a git worktree shares its parent's)
+  let runtimeBase = '/';
   return {
     name: 'pyodide-runtime',
+    configResolved(config) { runtimeBase = config.base; },
     configureServer(server) {
       server.middlewares.use('/pyodide/', function servePyodide(request, response, next) {
         const name = (request.url ?? '').split('?')[0]!.replace(/^\//, '');
@@ -34,6 +36,27 @@ function pyodideRuntime(): Plugin {
         response.setHeader('Content-Type', type);
         response.end(readFileSync(join(directory, name)));
       });
+    },
+    // Preview serves dist/ with the long-lived headers a real host should send (see README, "Hosting").
+    configurePreviewServer(server) {
+      server.middlewares.use(function cacheHeaders(request, response, next) {
+        const path = (request.url ?? '').split('?')[0]!;
+        if (/\/(pyodide|assets)\/[^/]+$/.test(path)) response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        next();
+      });
+    },
+    // Hints so the browser starts fetching the runtime while the page's own scripts load. Hrefs follow `base` (BASE_PATH).
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, context) {
+        if (!context.bundle) return []; // dev server: no hints
+        const base = context.server?.config.base ?? runtimeBase;
+        return [
+          { tag: 'link', injectTo: 'head', attrs: { rel: 'modulepreload', href: base + 'pyodide/pyodide.asm.mjs' } },
+          { tag: 'link', injectTo: 'head', attrs: { rel: 'preload', as: 'fetch', type: 'application/wasm', crossorigin: '', href: base + 'pyodide/pyodide.asm.wasm' } },
+          { tag: 'link', injectTo: 'head', attrs: { rel: 'preload', as: 'fetch', type: 'application/zip', crossorigin: '', href: base + 'pyodide/python_stdlib.zip' } },
+        ];
+      },
     },
     generateBundle() {
       Object.keys(PYODIDE_FILES).forEach((name) => {
