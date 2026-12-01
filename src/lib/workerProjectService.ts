@@ -3,14 +3,10 @@
  * dependency model, queries and evaluation. This module only turns the worker's plain JSON into the shapes `ProjectService` promises
  * (Maps for the catalogue's lookups and the analysis's per-field numbers, Sets of the filter into arrays on the way out) and carries the
  * requests across the worker protocol (pythonProtocol.ts). No Solid, no DOM; nothing here parses XML or builds a graph.
- *
- * The What if tab's Engine selector still offers the TypeScript evaluator. That one needs the TypeScript model, so choosing it builds one in
- * process, once per loaded project and only when asked (`typescript` below). It goes with the selector in step 5 of docs/python-first-plan.md.
  */
 import type { FormLink } from './detail';
 import type { WorkerClient } from './pythonProtocol';
 import type { Catalogue, AnalysisSummary, EdgesPage, EvaluateContext, FieldFlags, FieldStructure, LoadOptions, NodeDetail, ProjectService } from './projectService';
-import { createInProcessProjectService } from './projectService';
 import type { EvaluationReply } from './whatIf';
 import type { DepType, Field, Form, FormNode, GhostNode, LogicNode, NodeFilter, ParsedODM, PythonStatus, View, ViewRequest } from './types';
 
@@ -47,8 +43,6 @@ export interface WorkerServiceOptions {
   onPythonStatus?: (status: PythonStatus) => void;
   /** The connection to the worker; the shared one (`pythonConnection`) unless a test supplies its own. */
   client?: WorkerClient;
-  /** The in-process service the TypeScript engine of the What if tab is answered by; one is made when it is first needed. */
-  typescript?: () => ProjectService;
 }
 
 const abortError = (): Error => Object.assign(new Error('Load cancelled'), { name: 'AbortError' });
@@ -61,8 +55,6 @@ export function createWorkerProjectService(options: WorkerServiceOptions = {}): 
   const clientFor = async (): Promise<WorkerClient> => options.client ?? (await engineModule()).pythonConnection();
   let engineId: number | null = null;
   let analysisPromise: Promise<AnalysisSummary> | null = null;
-  let loadedXml: string | null = null;
-  let typescript: { xml: string; ready: Promise<ProjectService> } | null = null;
   let runtimeStarted = false;
 
   const loaded = (): number => {
@@ -75,16 +67,6 @@ export function createWorkerProjectService(options: WorkerServiceOptions = {}): 
     const client = await clientFor();
     return JSON.parse(String(await client.request({ kind: 'ask', engineId: target, request: asJson(request) }))) as Reply;
   };
-  const typescriptService = (): Promise<ProjectService> => {
-    const xml = loadedXml;
-    if (xml === null) throw new Error('No project loaded');
-    if (typescript?.xml !== xml) {
-      const service = (options.typescript ?? createInProcessProjectService)();
-      typescript = { xml, ready: service.load(xml).then(() => service) };
-    }
-    return typescript.ready;
-  };
-
   return {
     async load(xml, loadOptions: LoadOptions = {}) {
       const { signal, onProgress } = loadOptions;
@@ -115,9 +97,7 @@ export function createWorkerProjectService(options: WorkerServiceOptions = {}): 
       if (signal?.aborted) { forget(); throw abortError(); }
       const previous = engineId;
       engineId = next;
-      loadedXml = xml;
       analysisPromise = null;
-      typescript = null;
       if (previous !== null) void client.request({ kind: 'destroy', engineId: previous }).catch(() => undefined);
       return catalogueOf(catalogueJson);
     },
@@ -135,10 +115,8 @@ export function createWorkerProjectService(options: WorkerServiceOptions = {}): 
     link(from: string, to: string, filter: NodeFilter): Promise<FormLink> { return ask({ kind: 'link', from, to, filter }); },
     edges(query: string, filter: NodeFilter, limit: number): Promise<EdgesPage> { return ask({ kind: 'edges', query, filter, limit }); },
     async evaluate(context: EvaluateContext): Promise<EvaluationReply> {
-      const { engine, ...whatIfContext } = context;
-      if (engine !== 'python') return (await typescriptService()).evaluate(context);
       const { localIsoDate } = await engineModule();
-      return ask<EvaluationReply>({ kind: 'evaluate', context: { ...whatIfContext, today: whatIfContext.today ?? localIsoDate() } });
+      return ask<EvaluationReply>({ kind: 'evaluate', context: { ...context, today: context.today ?? localIsoDate() } });
     },
     fieldStructure(id: string, derive: boolean, event: string | null = null): Promise<FieldStructure> { return ask({ kind: 'fieldStructure', id, derive, event }); },
     csv(types?: readonly DepType[]): Promise<string> { return ask<string>({ kind: 'csv', ...(types ? { types } : {}) }); },

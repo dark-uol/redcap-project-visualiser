@@ -2,7 +2,7 @@
 
 import { ANY_EVENT, smartKey, topLevelDefault } from './whatIf';
 import type { Visibility, WhatIfValue } from './whatIf';
-import type { Field, ModelBase } from './types';
+import type { Field, ParsedODM, FormNode } from './types';
 
 /** One row of the values table: a field or smart variable key, and the event its value is for (null: every event, or no events). */
 export interface TableRow { variable: string; event: string | null }
@@ -28,14 +28,6 @@ export function nextExploredRow(rows: readonly TableRow[], removed: TableRow, is
   return rows.find((other) => rowKeyOf(other) !== rowKeyOf(removed) && isField(other.variable));
 }
 
-/** Smart variables the project's logic uses, first seen first, without the ones that follow from the event (they are not offered). */
-const DERIVED_SMART = new Set(['event-name', 'event-label', 'arm-number', 'arm-label']);
-export function smartVariableNames(model: ModelBase): string[] {
-  const found = new Set<string>();
-  model.smartDeps.forEach((deps) => deps.forEach((dep) => dep.smart.forEach((name) => { if (!DERIVED_SMART.has(name)) found.add(name); })));
-  return [...found];
-}
-
 /** One entry of the chooser's dropdown: a field, or a smart variable. */
 export type ChooserMatch = { variable: string; smart: boolean; text: string };
 
@@ -44,7 +36,7 @@ export type ChooserMatch = { variable: string; smart: boolean; text: string };
  * then the smart variables that contain it. An empty query matches nothing.
  */
 export function chooserMatches(
-  model: Pick<ModelBase, 'parsed'>,
+  model: { parsed: ParsedODM },
   query: string,
   smartNames: readonly string[],
   formLabelOf: (formId: string) => string,
@@ -63,7 +55,7 @@ export function chooserMatches(
 }
 
 /** The logic that decides whether a field or form is shown, in the event it is judged in: branching logic and the action tags that can hide a field, the display rules of a form. */
-export function computeVisibilityLogic(model: Pick<ModelBase, 'byVar' | 'formNodes'>, id: string, event: string | null): { main: string[]; note: string } {
+export function computeVisibilityLogic(model: { byVar: ReadonlyMap<string, Field>; formNodes: ReadonlyMap<string, FormNode> }, id: string, event: string | null): { main: string[]; note: string } {
   const node = model.formNodes.get(id);
   if (node) {
     const rules = node.logic.filter((_rule, index) => {

@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import sampleXml from '../public/sample/sample.xml?raw';
-import { buildModel, buildView } from '../src/lib/graph';
-import { parseODM } from '../src/lib/parser';
+import { beforeAll } from 'vitest';
 import { layoutSwimlane } from '../src/lib/layoutSwimlane';
 import {
   countBends, countEdgeCrossings, countEdgesThroughNodes, countNodeOverlaps, countOverlappingSegments, isAxisAligned,
@@ -9,6 +7,8 @@ import {
 import { TRACK_SPACING } from '../src/lib/swimlaneRouting';
 import type { DepType, EventDef, View, ViewEdge, ViewOptions } from '../src/lib/types';
 import { node } from './fixtures';
+import { loadProject } from './sampleProject';
+import type { LoadedProject } from './sampleProject';
 
 /* Regression guards for how tangled the Swimlane routes are. The ceilings are the values measured before the bend penalty, the
  * routing order and the track order within gutters were tuned, plus a small tolerance (the field level measured 2.56 bends
@@ -40,7 +40,8 @@ const seededRandom = (seed: number): (() => number) => {
 };
 
 describe('swimlane route quality on the sample project', () => {
-  const model = buildModel(parseODM(sampleXml));
+  let project: LoadedProject;
+  beforeAll(async () => { project = await loadProject(); }, 120_000);
   // [name, view options, bends per edge before tuning -> ceiling, crossings before tuning -> ceiling]
   const configurations: [string, Partial<ViewOptions>, number, number][] = [
     ['field', { level: 'field' }, 2.62, 310],
@@ -49,8 +50,8 @@ describe('swimlane route quality on the sample project', () => {
     ['event', { level: 'event' }, 2.67, 9],
   ];
   configurations.forEach(([name, over, maximumBends, maximumCrossings]) => {
-    it(`keeps bends and crossings at or below the measured ceiling at ${name} level`, () => {
-      const layout = layoutSwimlane(buildView(model, options(over)), model.parsed.events);
+    it(`keeps bends and crossings at or below the measured ceiling at ${name} level`, async () => {
+      const layout = layoutSwimlane(await project.service.view(options(over)), project.catalogue.parsed.events);
       expectClean(layout);
       expect(countBends(layout).mean).toBeLessThanOrEqual(maximumBends);
       expect(countEdgeCrossings(layout)).toBeLessThanOrEqual(maximumCrossings);

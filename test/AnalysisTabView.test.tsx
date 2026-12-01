@@ -1,15 +1,20 @@
-import { describe, expect, it, vi } from 'vitest';
-import sampleXml from '../public/sample/sample.xml?raw';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { AnalysisTabView } from '../src/components/AnalysisTabView';
-import { analyse, buildModelBase } from '../src/lib/graph';
-import { parseODM } from '../src/lib/parser';
-import { pendingAnalysis, summariseAnalysis } from '../src/lib/projectService';
+import { pendingAnalysis } from '../src/lib/projectService';
 import type { AnalysisSummary } from '../src/lib/projectService';
 import { renderComponent } from './renderComponent';
+import { loadProject } from './sampleProject';
 
-const sampleModel = buildModelBase(parseODM(sampleXml));
-const sampleCounts = { fields: sampleModel.parsed.fields.length, dependencies: sampleModel.edges.length };
-const sampleSummary: AnalysisSummary = summariseAnalysis(sampleModel, analyse(sampleModel));
+// the sample project's catalogue counts and analysis, as Python answers them
+let sampleCounts: { fields: number; dependencies: number };
+let sampleFieldCount: number;
+let sampleSummary: AnalysisSummary;
+beforeAll(async () => {
+  const project = await loadProject();
+  sampleCounts = project.catalogue.counts;
+  sampleFieldCount = project.catalogue.parsed.fields.length;
+  sampleSummary = await project.analysis();
+}, 120_000);
 
 /** Finds the summary card whose text label (the node after the count) matches. */
 function cardFor(container: HTMLElement, label: string): HTMLElement {
@@ -26,7 +31,7 @@ function renderView(summary: AnalysisSummary, onJumpToField = vi.fn()) {
 describe('AnalysisTabView', () => {
   it('shows summary cards with the counts and the analysis', () => {
     const { container } = renderView(sampleSummary);
-    expect(cardFor(container, 'fields').querySelector('b')!.textContent).toBe(String(sampleModel.parsed.fields.length));
+    expect(cardFor(container, 'fields').querySelector('b')!.textContent).toBe(String(sampleFieldCount));
     expect(cardFor(container, 'dependencies').querySelector('b')!.textContent).toBe(String(sampleCounts.dependencies));
     expect(cardFor(container, 'isolated fields').querySelector('b')!.textContent).toBe(String(sampleSummary.isolated.length));
   });

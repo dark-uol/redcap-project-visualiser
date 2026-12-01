@@ -4,7 +4,7 @@ import type { Accessor } from 'solid-js';
 import { ANY_EVENT, derivedValue, eventForField, eventsForField, eventsToEvaluate, isSmartKey, valueIsIgnored } from '../lib/whatIf';
 import type { MissingInput, Visibility, VisibilityInfo } from '../lib/whatIf';
 import type { Catalogue } from '../lib/projectService';
-import type { Field, WhatIfEngine } from '../lib/types';
+import type { Field } from '../lib/types';
 import { computeVisibilityLogic, chooserMatches, derivationOf, displayRows, nextExploredRow, rowKeyOf, setValueText } from '../lib/whatIfRows';
 import type { ChooserMatch, TableRow } from '../lib/whatIfRows';
 import { need, catalogue, selection, whatIf, visibilityIn, formLabel, structureOf } from '../store';
@@ -87,9 +87,7 @@ function ValuesTable() {
     }
   };
   const setMode = function setMode(mode: 'form' | 'survey'): void { whatIf.setMode(mode); };
-  const setEngine = function setEngine(engine: WhatIfEngine): void { whatIf.setEngine(engine); };
   const engineStatus = function engineStatus(): string {
-    if (whatIf.engine() !== 'python') return '';
     const status = whatIf.pythonStatus();
     if (status.kind === 'loading') return 'Loading Python…';
     if (status.kind === 'ready') return 'Python ' + status.version;
@@ -133,7 +131,6 @@ function ValuesTable() {
       eventLabelOf={eventLabel}
       clearCount={whatIf.valueCount() || whatIf.rows().length ? displayRowsOf().length : null}
       mode={whatIf.mode()}
-      engine={whatIf.engine()}
       engineStatus={engineStatus()}
       derive={whatIf.derive()}
       onDeriveChange={whatIf.setDerive}
@@ -141,7 +138,6 @@ function ValuesTable() {
       matches={matches()}
       listOpen={listOpen()}
       onModeChange={setMode}
-      onEngineChange={setEngine}
       onClearAll={onClearAll}
       onExploreRow={exploreRow}
       onChangeEvent={changeEvent}

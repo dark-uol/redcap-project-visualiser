@@ -13,12 +13,12 @@ vi.mock('../src/lib/renderers', () => ({
 /** Answers a test holds back: each queue entry is a promise the next request of that kind waits for. */
 const holds = vi.hoisted(() => ({ load: [] as Promise<void>[], view: [] as Promise<void>[], analysis: [] as Promise<void>[] }));
 
-vi.mock('../src/lib/projectService', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../src/lib/projectService')>();
+vi.mock('../src/lib/workerProjectService', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../src/lib/workerProjectService')>();
   return {
     ...original,
-    createInProcessProjectService() {
-      const real = original.createInProcessProjectService();
+    createWorkerProjectService(options?: Parameters<typeof original.createWorkerProjectService>[0]) {
+      const real = original.createWorkerProjectService(options);
       return {
         ...real,
         load: async (xml: string, options?: { signal?: AbortSignal }) => { await holds.load.shift(); return real.load(xml, options); },

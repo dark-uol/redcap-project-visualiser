@@ -33,7 +33,7 @@ class SampleTest(unittest.TestCase):
     def test_the_sample_project_parses_completely(self):
         sample = Path(__file__).resolve().parents[2] / "public" / "sample" / "sample.xml"
         if not sample.exists():
-            self.skipTest("sample.xml is not in the Pyodide filesystem; test/odmParity.test.ts covers it")
+            self.skipTest("sample.xml is not next to the tests (test/pythonEngine.test.ts puts it there on Pyodide)")
         parsed = parse_odm(sample.read_text(encoding="utf-8"))
         self.assertGreater(len(parsed["fields"]), 5)
         self.assertGreater(len(parsed["events"]), 1)

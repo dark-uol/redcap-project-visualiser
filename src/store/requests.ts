@@ -18,7 +18,7 @@ const EDGE_ROW_LIMIT = 1000;
 /** Field structures kept before the oldest are dropped. */
 const MAX_STRUCTURE_REPLIES = 500;
 
-/** Results per event for one set of values, mode, engine and project; a fresh cache whenever any of them changes. */
+/** Results per event for one set of values, mode and project; a fresh cache whenever any of them changes. */
 interface EvaluationCache { results: Map<string, Map<string, VisibilityInfo>>; requested: Set<string> }
 
 /** Replies kept for the detail panel before the oldest are dropped. */
@@ -178,34 +178,34 @@ export function createProjectRequests(state: State, derived: Derived, service: P
 
   // ---- What if evaluation: one request per event for the current values; a reply for values that have changed since is dropped ----
   const evaluationCache = createMemo<EvaluationCache>(() => {
-    catalogue(); whatIf.values(); whatIf.mode(); whatIf.engine(); whatIf.derive();
+    catalogue(); whatIf.values(); whatIf.mode(); whatIf.derive();
     return { results: new Map(), requested: new Set() };
   });
   const [arrivals, setArrivals] = createSignal(0);
-  /** The latest answer per engine and event, from any earlier values: shown while the next one is on its way, so a keystroke does not blank the badges. */
+  /** The latest answer per event, from any earlier values: shown while the next one is on its way, so a keystroke does not blank the badges. */
   let latestArrived = new Map<string, Map<string, VisibilityInfo>>();
   const askToEvaluate = (cache: EvaluationCache, loaded: Catalogue, event: string | null, context: EvaluateContext): void => {
     const key = event ?? '';
     if (cache.requested.has(key)) return;
     cache.requested.add(key);
-    // Called while a view reads visibility, where writing a signal (the Python engine's status) is not allowed: start from a microtask.
+    // Called while a view reads visibility, where writing a signal (the Python runtime's status) is not allowed: start from a microtask.
     queueMicrotask(function startEvaluation() {
       service.evaluate(context).then(
         (reply) => {
           const results = evaluationResults(reply);
           cache.results.set(key, results); // a cache that has been replaced is never read again, so this costs nothing
           if (!stillLoaded(loaded) || evaluationCache() !== cache) return;
-          latestArrived.set(context.engine + '|' + key, results);
+          latestArrived.set(key, results);
           setArrivals((count) => count + 1);
         },
-        () => undefined, // the Python engine reports through its status
+        () => undefined, // the Python runtime reports through its status
       );
     });
   };
   /**
    * Visibility as seen in `event` (null = no event). Null when nothing is set, so normal use costs nothing, unless `evenWithoutValues`: the
    * What if tab evaluates from nothing to list what a field needs (working backwards). Null until the service has answered; while a newer
-   * answer is on its way the previous one for the same engine stays.
+   * answer is on its way the previous one stays.
    */
   const visibilityIn = (event: string | null, evenWithoutValues = false): Map<string, VisibilityInfo> | null => {
     const loaded = catalogue();
@@ -215,9 +215,8 @@ export function createProjectRequests(state: State, derived: Derived, service: P
     const key = event ?? '';
     const arrived = cache.results.get(key);
     if (arrived) return arrived;
-    const engine = whatIf.engine();
-    askToEvaluate(cache, loaded, event, { values: whatIf.values(), mode: whatIf.mode(), event, derive: whatIf.derive(), engine });
-    return latestArrived.get(engine + '|' + key) ?? null;
+    askToEvaluate(cache, loaded, event, { values: whatIf.values(), mode: whatIf.mode(), event, derive: whatIf.derive() });
+    return latestArrived.get(key) ?? null;
   };
   const visibility = createMemo<Map<string, VisibilityInfo> | null>(() => visibilityIn(whatIf.event()));
 

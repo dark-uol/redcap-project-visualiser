@@ -7,8 +7,6 @@ export type LabelMode = 'var' | 'label';
 export type GroupBy = 'none' | 'form' | 'event' | 'arm';
 export type FocusDir = 'both' | 'up' | 'down';
 export type Renderer = 'graphviz' | 'mermaid' | 'swimlane' | 'elk';
-/** Which implementation evaluates What if visibility: the TypeScript engine, or the Python core run by Pyodide. */
-export type WhatIfEngine = 'typescript' | 'python';
 export type PythonStatus =
   | { kind: 'idle' }
   | { kind: 'loading' }
@@ -122,21 +120,6 @@ export interface ParsedODM {
   missingDataLabels?: Record<string, string>;
 }
 
-/** One `[name]`, `[name(code)]` or `[name:mod]` reference found in a logic string. */
-export interface RefToken {
-  name: string;
-  code: string;
-  mod: string;
-  /** Another `[..]` follows immediately, so this token may be an event prefix (`[event][var]`). */
-  adjNext: boolean;
-}
-
-/** One `{name}` or `{name:mod}` field embedding found in a label, note or section header. */
-export interface EmbedToken {
-  name: string;
-  mod: string;
-}
-
 // ---------- dependency model ----------
 
 export interface Edge {
@@ -183,50 +166,10 @@ export interface LogicNode {
 /** Anything a dependency edge can point at: a real field, an undefined reference, a form display rule or a logic source. */
 export type NodeInfo = Field | GhostNode | FormNode | LogicNode;
 
-export interface Analysis {
-  degree: Map<string, { in: number; out: number }>;
-  isolated: string[];
-  hubs: [string, number][];
-  heavy: [string, number][];
-  cycles: string[][];
-  maxChain: number;
-  /** The longest logic chain, first dependency to last dependant; a step with several fields is a circular group. */
-  longestChain: string[][];
-  /** Per field: how many steps the longest chain of logic dependants starting at it has. */
-  chainLength: Map<string, number>;
-  missing: Edge[];
-  crossForm: Edge[];
-  forward: Edge[];
-  /** Adjacency by node: edges leaving / entering it. The project service answers the detail panel from the edges, not from these. */
-  out: Map<string, Edge[]>;
-  inn: Map<string, Edge[]>;
-}
-
 export interface SelfRef {
   field: string;
   type: DepType;
   expr: string;
-}
-
-export interface ModelBase {
-  parsed: ParsedODM;
-  byVar: Map<string, Field>;
-  ghosts: Map<string, GhostNode>;
-  formNodes: Map<string, FormNode>;
-  logicNodes: Map<string, LogicNode>;
-  edges: Edge[];
-  selfRefs: SelfRef[];
-  formsById: Map<string, Form>;
-  /** Per field: the event/context smart variables its logic sources use (no `[field]` edge is drawn for these). */
-  smartDeps: Map<string, { type: DepType; smart: string[] }[]>;
-}
-
-/** What the TypeScript model knows without the analysis, which is computed lazily (see `AnalysisSummary` in projectService.ts). */
-export type Model = ModelBase;
-
-/** A model together with its analysis, for callers that want both at once (tests, the real-project smoke test). */
-export interface AnalysedModel extends ModelBase {
-  analysis: Analysis;
 }
 
 // ---------- view (input to the exporters and renderers) ----------

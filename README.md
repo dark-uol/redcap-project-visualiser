@@ -24,6 +24,7 @@ Field embedding edges point from the host field to the embedded field, because h
 ## Project layout
 - `src/main.tsx` – entry point; `src/store/` – app state (signals, memos, graph-render effect, actions), entry `index.ts`.
 - `src/components/` – Solid components (Toolbar, FileDrop, Sidebar, Workspace, GraphView, Detail, MatrixTab, AnalysisTab, DepsTab, FieldsTab, Legend, DownloadMenu).
-- `src/lib/` – framework-free TypeScript modules: `parser.ts`, `graph.ts`, `exporters.ts`, plus `renderers.ts` (lazy-loads `@viz-js/viz` and `mermaid`).
+- `src/lib/` – framework-free TypeScript modules: the project service (`projectService.ts`, `workerProjectService.ts`), `exporters.ts` (Mermaid/DOT), the layouts, plus `renderers.ts` (lazy-loads `@viz-js/viz` and `mermaid`).
+- `python/redcap_display/` – a standard-library Python engine that reads the XML, builds the dependency model and answers every query and What if evaluation; it runs in a Web Worker through Pyodide (and under CPython for pipelines).
 - `public/sample/sample.xml` – the sample project; `css/style.css` – styles.
 - `solid-js` is pinned to 2.0.3 and compiled with `@solidjs/vite-plugin` (the Solid 2 successor of `vite-plugin-solid`, which only supports Solid 1.x).

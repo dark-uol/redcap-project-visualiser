@@ -1,6 +1,20 @@
 # Plan: Python-first (XML loading, graph model and evaluation in Python)
 
-Status: draft v3, after three Opus reviews checked against the code. Nothing here is implemented.
+Status: **implemented** (steps 1 to 5). The rest of this document is the plan as it was written, kept for the reasoning; "Current state" below describes
+the code before the work, not after. What is true now is in CLAUDE.md.
+
+Step 5 status: the TypeScript model and evaluator are gone: `parser.ts` and `logic.ts` are deleted; `graph.ts` keeps `TYPES`, the node lookups,
+`focusKind`/`MAX_FOCUS_DEPTH` (typed over the catalogue), `isFormNode`/`isGhost`/`isLogicNode` and the repeating helpers; `whatIf.ts` keeps the types,
+`ANY_EVENT`, `smartKey`, `topLevelDefault`, the event helpers and the readers of an evaluation reply; `exporters.ts` lost `toCsv` (Python writes it);
+`detail.ts` and `tableFilters.ts` keep only their UI helpers; the in-process service, the Engine selector and the TypeScript routing are removed, and the store
+always uses `createWorkerProjectService` (under Node the worker protocol runs in-process, so there is no `VITEST` switch). The specification the TypeScript side
+left is frozen in `python/tests/golden/` (`odm`, `graph`, `queries`: the sample and synthetic projects, replayed by `python/tests/test_golden.py`, and `scenarios`:
+every parse, model, view, neighbour, node, link, edge-search, what-if-structure and extraction call the former unit tests made, recorded from the TypeScript
+implementation before it was deleted). The differential tests (`graphParity`, `odmParity`, `queriesParity`, `workerBackend`) and the TypeScript-only tests
+(`logic`, `derive`, `clock`, `whatIf`, `embedding`, `focus*`, `eventExpansion`, ...) are gone with it; evaluation stays checked against REDCap's own vectors.
+The real-project smoke test moved to Python (`php-oracle/export_cases.py`). Tests that need a catalogue, analysis or view of the sample load it through Python
+(`test/sampleProject.ts`); `test/odmFixtures.ts` writes a hand-built project as ODM XML. Not done: the protocol still has the generic `load`/`evaluate` request
+kinds (metadata JSON), now unused by the app; the CLI and Python exporters remain step 6.
 
 ## Goal
 

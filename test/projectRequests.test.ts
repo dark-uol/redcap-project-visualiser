@@ -7,7 +7,7 @@ import { createRoot, flush } from 'solid-js';
 import { createDerived } from '../src/store/derived';
 import { createProjectRequests, EDGE_QUERY_DELAY_MS } from '../src/store/requests';
 import { createState } from '../src/store/state';
-import { createInProcessProjectService } from '../src/lib/projectService';
+import { createWorkerProjectService } from '../src/lib/workerProjectService';
 import type { Catalogue, EdgesPage, FieldStructure, NodeDetail, ProjectService } from '../src/lib/projectService';
 import type { EvaluationReply } from '../src/lib/whatIf';
 
@@ -22,7 +22,7 @@ let real: ProjectService;
 let catalogue: Catalogue;
 let otherCatalogue: Catalogue;
 beforeAll(async () => {
-  real = createInProcessProjectService();
+  real = createWorkerProjectService();
   catalogue = await real.load(sampleXml);
   otherCatalogue = await real.load(sampleXml);
 });
@@ -136,7 +136,7 @@ describe('What if evaluation', () => {
     expect(requests.visibilityIn(null)).toBeNull();
     await settle();
     expect(evaluateCalls).toHaveLength(1);
-    expect(evaluateCalls[0]!.arguments[0]).toMatchObject({ values: { '': { age: '30' } }, event: null, engine: 'typescript', derive: true });
+    expect(evaluateCalls[0]!.arguments[0]).toMatchObject({ values: { '': { age: '30' } }, event: null, derive: true });
     evaluateCalls[0]!.resolve(evaluation('first'));
     await settle();
     expect(requests.visibilityIn(null)!.get('age')!.reasons).toEqual(['first']);
@@ -159,7 +159,7 @@ describe('What if evaluation', () => {
     expect(evaluateCalls).toHaveLength(2);
   });
 
-  it('keeps the previous answer on screen while the next is on its way, but not one from the other engine', async () => {
+  it('keeps the previous answer on screen while the next is on its way', async () => {
     const { state, requests, evaluateCalls } = setup();
     state.whatIf.setValueIn(null, 'age', '30'); flush();
     requests.visibilityIn(null);
@@ -168,8 +168,6 @@ describe('What if evaluation', () => {
     await settle();
     state.whatIf.setValueIn(null, 'age', '31'); flush();
     expect(requests.visibilityIn(null)!.get('age')!.reasons).toEqual(['before']);
-    state.whatIf.setEngine('python'); flush();
-    expect(requests.visibilityIn(null)).toBeNull();
   });
 
   it('is null when nothing is set, unless asked to evaluate from nothing, and asks the other events separately', async () => {

@@ -1,16 +1,17 @@
-import { describe, expect, it } from 'vitest';
-import sampleXml from '../public/sample/sample.xml?raw';
-import { buildModel } from '../src/lib/graph';
-import { parseODM } from '../src/lib/parser';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { smartKey } from '../src/lib/whatIf';
-import type { DepType, Field, FormNode, ModelBase } from '../src/lib/types';
+import type { Catalogue } from '../src/lib/projectService';
+import type { Field, FormNode } from '../src/lib/types';
 import {
   chooserMatches, computeVisibilityLogic, countByState, derivationOf, displayRows, distinctOf, filterVisibilityRows, nextExploredRow,
-  rowKeyOf, setValueText, smartVariableNames,
+  rowKeyOf, setValueText,
 } from '../src/lib/whatIfRows';
 import type { ChooserMatch, TableRow, VisibilityFilterable } from '../src/lib/whatIfRows';
+import { loadProject } from './sampleProject';
 
-const sample = buildModel(parseODM(sampleXml));
+// the sample project's catalogue, as Python builds it
+let sample: Catalogue;
+beforeAll(async () => { sample = (await loadProject()).catalogue; }, 120_000);
 
 const field = (variable: string, form: string, over: Partial<Field> = {}): Field => ({
   variable, oid: variable, type: 'text', label: variable, section: '', note: '', branching: '', calc: '', annotation: '',
@@ -21,14 +22,12 @@ const formNode = (form: string, logic: string[], logicEvents: string[][]): FormN
   variable: 'form:' + form, type: 'formnode', label: form, form, formNode: true, logic, logicEvents,
 });
 
-/** The sample model with its fields, form nodes and smart dependencies replaced, for cases the sample does not cover. */
-function modelWith(fields: Field[], nodes: FormNode[] = [], smartDeps: ModelBase['smartDeps'] = new Map()): ModelBase {
+/** The sample's catalogue with its fields and form nodes replaced, for cases the sample does not cover. */
+function modelWith(fields: Field[], nodes: FormNode[] = []) {
   return {
-    ...sample,
     parsed: { ...sample.parsed, fields },
     byVar: new Map(fields.map((candidate) => [candidate.variable, candidate])),
     formNodes: new Map(nodes.map((node) => [node.variable, node])),
-    smartDeps,
   };
 }
 
@@ -146,22 +145,10 @@ describe('displayRows', () => {
   });
 });
 
-describe('smartVariableNames', () => {
+describe('the smart variable names the catalogue offers', () => {
   it('lists the smart variables the sample logic uses, without the event-derived ones', () => {
-    expect(smartVariableNames(sample)).toEqual(['previous-instance', 'current-instance', 'first-instance', 'last-instance']);
-  });
-
-  it('drops the derived names, and keeps each name once in first-seen order', () => {
-    const smartDeps: ModelBase['smartDeps'] = new Map([
-      ['x', [{ type: 'branching' as DepType, smart: ['event-name', 'a', 'arm-label'] }]],
-      ['y', [{ type: 'calc' as DepType, smart: ['b', 'a', 'event-label'] }, { type: 'calc' as DepType, smart: ['arm-number', 'b'] }]],
-    ]);
-    expect(smartVariableNames(modelWith([], [], smartDeps))).toEqual(['a', 'b']);
-  });
-
-  it('gives nothing when only derived names are used', () => {
-    const smartDeps: ModelBase['smartDeps'] = new Map([['x', [{ type: 'branching' as DepType, smart: ['event-label', 'arm-number', 'arm-label'] }]]]);
-    expect(smartVariableNames(modelWith([], [], smartDeps))).toEqual([]);
+    expect(sample.smartNames).toEqual(expect.arrayContaining(['previous-instance', 'current-instance', 'first-instance', 'last-instance']));
+    ['event-name', 'event-label', 'arm-number', 'arm-label'].forEach((name) => expect(sample.smartNames).not.toContain(name));
   });
 });
 
@@ -172,12 +159,12 @@ describe('chooserMatches', () => {
     field('AGEGROUP', 'baseline', { label: 'Group' }),
     field('bmi', 'baseline', { label: 'Body mass age-adjusted' }),
   ];
-  const model = modelWith(fields);
+  const modelOf = () => modelWith(fields);
   const formLabelOf = (formId: string): string => formId + ' form';
   const smartNames = ['user-role', 'record-dag-name', 'arm-label-copy'];
 
   it('matches fields by variable or label, case-insensitively, with form labels in the text', () => {
-    const matches = chooserMatches(model, 'AGE', [], formLabelOf, 20);
+    const matches = chooserMatches(modelOf(), 'AGE', [], formLabelOf, 20);
     expect(matches).toEqual([
       { variable: 'age', smart: false, text: 'age — Age in years (demographics form)' },
       { variable: 'AGEGROUP', smart: false, text: 'AGEGROUP — Group (baseline form)' },
@@ -186,29 +173,29 @@ describe('chooserMatches', () => {
   });
 
   it('trims the query before matching', () => {
-    expect(chooserMatches(model, '   sex  ', [], formLabelOf, 20).map((match) => match.variable)).toEqual(['sex']);
+    expect(chooserMatches(modelOf(), '   sex  ', [], formLabelOf, 20).map((match) => match.variable)).toEqual(['sex']);
   });
 
   it('gives nothing for an empty or blank query, even with smart variables', () => {
-    expect(chooserMatches(model, '', smartNames, formLabelOf, 20)).toEqual([]);
-    expect(chooserMatches(model, '   ', smartNames, formLabelOf, 20)).toEqual([]);
+    expect(chooserMatches(modelOf(), '', smartNames, formLabelOf, 20)).toEqual([]);
+    expect(chooserMatches(modelOf(), '   ', smartNames, formLabelOf, 20)).toEqual([]);
   });
 
   it('limits the fields, but lists every matching smart variable after them', () => {
-    const matches = chooserMatches(model, 'age', ['user-age', 'page-age', 'age-x'], formLabelOf, 2);
+    const matches = chooserMatches(modelOf(), 'age', ['user-age', 'page-age', 'age-x'], formLabelOf, 2);
     expect(matches.map((match) => match.variable)).toEqual(['age', 'AGEGROUP', '[user-age]', '[page-age]', '[age-x]']);
     expect(matches.filter((match) => !match.smart)).toHaveLength(2);
   });
 
   it('matches smart variables by name, case-insensitively, formatted as smart entries', () => {
-    const matches = chooserMatches(model, 'ROLE', smartNames, formLabelOf, 20);
+    const matches = chooserMatches(modelOf(), 'ROLE', smartNames, formLabelOf, 20);
     const expected: ChooserMatch = { variable: smartKey('user-role'), smart: true, text: smartKey('user-role') + ' — smart variable' };
     expect(matches).toEqual([expected]);
   });
 
   it('gives the form label of each field from the function passed in', () => {
     const calls: string[] = [];
-    chooserMatches(model, 'sex', [], (formId) => { calls.push(formId); return 'L'; }, 20);
+    chooserMatches(modelOf(), 'sex', [], (formId) => { calls.push(formId); return 'L'; }, 20);
     expect(calls).toEqual(['demographics']);
   });
 });

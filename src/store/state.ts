@@ -5,7 +5,7 @@ import type { AnchorCapture, Tab } from './common';
 import { ANY_EVENT } from '../lib/whatIf';
 import type { WhatIfValue } from '../lib/whatIf';
 import type {
-  DepType, Direction, Explore, FocusDir, FormPair, GroupBy, LabelMode, Level, PythonStatus, Renderer, View, ViewRequest, WhatIfEngine,
+  DepType, Direction, Explore, FocusDir, FormPair, GroupBy, LabelMode, Level, PythonStatus, Renderer, View, ViewRequest,
 } from '../lib/types';
 import { pendingAnalysis } from '../lib/projectService';
 import type { AnalysisSummary, Catalogue, EdgesPage, FieldStructure, FormLink, NodeDetail } from '../lib/projectService';
@@ -20,8 +20,7 @@ export interface WhatIfRow { variable: string; event: string | null }
 /** What-if values by event id (ANY_EVENT for every event), then by variable. */
 type WhatIfValues = Record<string, Record<string, WhatIfValue>>;
 
-/** `engine`: which evaluator the What if tab starts with (the TypeScript one, unless the backend has no TypeScript model to give it). */
-export function createState(initial: { engine?: WhatIfEngine } = {}) {
+export function createState() {
   let modelSeq = 0; // bumps on each file load; history entries from an older file are ignored
   const nextModelSequence = (): number => ++modelSeq;
   const currentModelSequence = (): number => modelSeq;
@@ -93,7 +92,6 @@ export function createState(initial: { engine?: WhatIfEngine } = {}) {
   const [whatIfValues, setWhatIfValues] = createSignal<WhatIfValues>({});
   const [whatIfMode, setWhatIfMode] = createSignal<'survey' | 'form'>('form');
   const [whatIfEvent, setWhatIfEvent] = createSignal<string | null>(null);
-  const [whatIfEngine, setWhatIfEngine] = createSignal<WhatIfEngine>(initial.engine ?? 'typescript');
   // work out calculated fields and @DEFAULT values from their inputs when none is set (on by default: a project is explored by its inputs)
   const [whatIfDerive, setWhatIfDerive] = createSignal(true);
   const [pythonStatus, setPythonStatus] = createSignal<PythonStatus>({ kind: 'idle' });
@@ -147,7 +145,7 @@ export function createState(initial: { engine?: WhatIfEngine } = {}) {
     values: whatIfValues, valueCount: whatIfValueCount, setValueIn: setWhatIfValueIn, clearValues: clearWhatIfValues,
     rows: whatIfRows, addRow: addWhatIfRow, removeRow: removeWhatIfRow, moveRow: moveWhatIfRow,
     mode: whatIfMode, setMode: setWhatIfMode, event: whatIfEvent, setEvent: setWhatIfEvent,
-    engine: whatIfEngine, setEngine: setWhatIfEngine, pythonStatus, setPythonStatus, derive: whatIfDerive, setDerive: setWhatIfDerive,
+    pythonStatus, setPythonStatus, derive: whatIfDerive, setDerive: setWhatIfDerive,
     field: whatIfField, setField: setWhatIfField,
   };
 

@@ -1,7 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import sampleXml from '../public/sample/sample.xml?raw';
-import { buildModel, buildView } from '../src/lib/graph';
-import { parseODM } from '../src/lib/parser';
 import {
   CLUSTER_MAX_COLUMNS, CLUSTER_SMALL_FIELD_COUNT, MAX_COLUMN_ROWS, clusterColumnCount, clusterColumnSizes, layoutSwimlane, originShift,
   shiftLayoutContents, wrapLabel,
@@ -15,6 +12,7 @@ import { highlightCluster } from '../src/components/svgDom';
 import type { EventDef, View, ViewEdge, ViewOptions } from '../src/lib/types';
 import type { LayoutEdge, Point } from '../src/lib/layout';
 import { makeView, node, nodesWithOverflowingText } from './fixtures';
+import { loadProject } from './sampleProject';
 
 const eventDef = (id: string, over: Partial<EventDef> = {}): EventDef =>
   ({ id, label: id.toUpperCase(), arm: '1', armName: 'Main', repeating: false, forms: ['f1'], ...over });
@@ -1066,14 +1064,14 @@ describe('layoutSwimlane form boxes in several columns', () => {
     }
   });
 
-  it('keeps a form box on the sample project drawable, with clickable box and fields', () => {
-    const model = buildModel(parseODM(sampleXml));
+  it('keeps a form box on the sample project drawable, with clickable box and fields', async () => {
+    const project = await loadProject();
     const sampleOptions: ViewOptions = {
       ...drawOptions(), level: 'field', types: new Set(['branching', 'calc', 'piping', 'embedding', 'actiontag', 'formlogic', 'logicsrc']),
       hideIsolated: true, group: true, groupBy: 'form', focusDepth: 1,
     };
-    const view = buildView(model, sampleOptions);
-    const layout = layoutSwimlane(view, model.parsed.events, sampleOptions);
+    const view = await project.service.view(sampleOptions);
+    const layout = layoutSwimlane(view, project.catalogue.parsed.events, sampleOptions);
     expectCleanRoutes(layout);
     const svg = layoutToSvg(layout, view, sampleOptions);
     expect(nodesWithOverflowingText(svg)).toEqual([]);

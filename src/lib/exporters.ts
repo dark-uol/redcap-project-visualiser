@@ -1,6 +1,6 @@
-/* Serialise a view to Mermaid and Graphviz DOT, and the dependency list to CSV. */
-import { TYPES, nodeInfo } from './graph';
-import type { DepType, Edge, Model, NodeKind, View, ViewEdge, ViewNode, ViewOptions } from './types';
+/* Serialise a view to Mermaid and Graphviz DOT (the CSV is written by Python, which holds the edges). */
+import { TYPES } from './graph';
+import type { DepType, NodeKind, View, ViewEdge, ViewNode, ViewOptions } from './types';
 
 const PRIORITY: DepType[] = ['branching', 'calc', 'formlogic', 'actiontag', 'piping', 'embedding', 'logicsrc'];
 export const KIND_FILL: Record<NodeKind, string> = { field: '#dbeafe', calc: '#ffedd5', form: '#e5e7eb', missing: '#fee2e2', status: '#dcfce7', logic: '#fce7f3' };
@@ -154,21 +154,4 @@ export function toDot(view: View, o: ViewOptions): string {
   });
   L.push('}');
   return L.join('\n') + '\n';
-}
-
-// ---------- CSV ----------
-
-export function toCsv(model: Model, edges: Edge[]): string {
-  const q = (s: string | number | null | undefined): string => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
-  const rows: string[][] = [['source_field', 'source_form', 'dependent_field', 'dependent_form', 'dependency_type', 'expression']];
-  edges.forEach((e) => {
-    const t = nodeInfo(model, e.to);
-    const logic = 'logicNode' in t ? t : null;
-    rows.push([
-      e.from, nodeInfo(model, e.from).form,
-      logic ? logic.label || e.to : e.to, logic ? '' : t.form,
-      logic ? 'logic source' + (logic.kind ? ': ' + logic.kind : '') : e.type, e.expr,
-    ]);
-  });
-  return rows.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
 }
