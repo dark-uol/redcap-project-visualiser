@@ -10,11 +10,11 @@ from __future__ import annotations
 import itertools
 import json
 import re
-from typing import Any, Dict, Mapping, Optional, Union
+from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 from .logic import INSTANCE_NAMES, _parse_injected_now, _parse_injected_today
 from .queries import Project
-from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityOutcome, build_model, evaluate_visibility_full
+from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityOutcome, _js_strip, build_model, evaluate_visibility_full
 
 
 _HYPHENATED_SMART = re.compile(r"\[([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?::[^\]]*)?\]")   # ``[user-name]``, ``[form-url:demo]``
@@ -95,9 +95,12 @@ class Engine:
         self._browser_project: Optional[Any] = None   # the page's view of the model, built on the first ``evaluate_browser``
 
     @classmethod
-    def from_xml(cls, text: str, environment: Optional[Mapping[str, str]] = None) -> "Engine":
-        """Load a REDCap CDISC ODM metadata file: parse it (``odm.parse_odm``) and build the dependency model, kept in memory."""
-        project = Project.from_xml(text)
+    def from_xml(cls, text: str, environment: Optional[Mapping[str, str]] = None, progress: Optional[Callable[[str], None]] = None) -> "Engine":
+        """Load a REDCap CDISC ODM metadata file: parse it (``odm.parse_odm``) and build the dependency model, kept in memory. ``progress`` is told
+        which stage has begun: ``"parsing"``, ``"building"``, ``"preparing"`` (the evaluation model)."""
+        project = Project.from_xml(text, progress)
+        if progress is not None:
+            progress("preparing")
         engine = cls(project.parsed, environment)
         engine._project = project
         return engine
@@ -119,8 +122,13 @@ class Engine:
         * ``edges`` (``query``, ``filter``, ``limit``): the first ``limit`` rows of the dependencies table with their stable ids, and the total.
         * ``csv`` (optional ``types``): the dependency list as CSV text.
         * ``fieldStructure`` (``id``, ``derive``, optional ``event``): what a field affects, its controllers, calculation chain and events.
+        * ``evaluate`` (``context``, as for ``evaluate_full``): the whole-project visibility, blank fields, derived values and the judged parts of
+          every condition the What if tab shows (``logic_texts``), as ``evaluate_full`` with ``explain_all``.
         """
-        return self.project.handle(request)
+        data = json.loads(request) if isinstance(request, str) else request
+        if data.get("kind") == "evaluate":
+            return self.evaluate_full(data["context"], explain_all=True)
+        return self.project.handle(data)
 
     def handle_json(self, request: Union[str, Mapping[str, Any]]) -> str:
         """``handle`` as JSON text, the one call the browser makes across the bridge."""
@@ -165,7 +173,22 @@ class Engine:
             normalised[event] = {"": merged}
         return normalised
 
-    def _run(self, context: Union[str, Mapping[str, Any]]) -> VisibilityOutcome:
+    def logic_texts(self, event: Optional[str]) -> list:
+        """Every condition the What if tab shows for the viewed event, as ``(text, form)``: each field's branching logic (trimmed) and each form
+        display rule that applies in the event (``computeVisibilityLogic``)."""
+        texts: Dict[str, Optional[str]] = {}
+        for info in self._model.fields.values():
+            text = _js_strip(info.branching)
+            if text:
+                texts.setdefault(text, info.form)
+        for node in self._model.form_nodes.values():
+            for index, rule in enumerate(node.logic):
+                events = node.logic_events[index] if index < len(node.logic_events) else []
+                if event is None or not events or event in events:
+                    texts.setdefault(rule, node.form)
+        return list(texts.items())
+
+    def _run(self, context: Union[str, Mapping[str, Any]], explain_all: bool = False) -> VisibilityOutcome:
         data = json.loads(context) if isinstance(context, str) else context
         if self._environment:
             data = {**data, "values": {**data.get("values", {}), "": {**{"[" + name + "]": value for name, value in self._environment.items()}, **data.get("values", {}).get("", {})}}}
@@ -175,7 +198,8 @@ class Engine:
             # a project without events has the one event REDCap calls event_1_arm_1, whatever the caller calls "no event": one bucket, under both keys
             values = _both_classic_keys(values, "values")
             instances = _both_classic_keys(instances, "instances")
-        return evaluate_visibility_full(
+        shown = self.logic_texts(data.get("event")) if explain_all else []
+        outcome = evaluate_visibility_full(
             self._model,
             Context(
                 values=values,
@@ -189,7 +213,12 @@ class Engine:
                 record=data.get("record"),
                 fdl_keep_filled=bool(data.get("fdl_keep_filled", False)),
             ),
+            also_explain=shown,
         )
+        if explain_all:   # the conditions the tab shows, no others (an ``@IF`` condition is judged too, and is of no use there)
+            wanted = {text for text, _form in shown}
+            outcome.parts = {text: judged for text, judged in outcome.parts.items() if text in wanted}
+        return outcome
 
     def evaluate(self, context: Union[str, Mapping[str, Any]]) -> Dict[str, Dict[str, Any]]:
         """``context`` is ``{"values": {event: {variable: value}}, "mode": "form"|"survey", "event": id|null, "today": "YYYY-MM-DD"}``.
@@ -209,14 +238,17 @@ class Engine:
         """
         return self.evaluate_full(context)["results"]
 
-    def evaluate_full(self, context: Union[str, Mapping[str, Any]]) -> Dict[str, Any]:
+    def evaluate_full(self, context: Union[str, Mapping[str, Any]], explain_all: bool = False) -> Dict[str, Any]:
         """What ``evaluate`` returns, as ``results``, plus ``blank``: the fields the evaluation treated as blank (sorted), and
         ``derived``: the value of each calculated or defaulted field that came from its inputs, by variable, in the viewed event, and
         ``parts``: for each condition judged in the viewed event (by its text), its top-level ``and`` / ``or`` parts as
         ``{joiner, text, result}`` (``result`` true, false or null), each judged exactly as the whole condition was, and
         ``declined``: why each calculated field with no entry in ``derived`` has none, by variable (``variable#instance`` in an instance): a reason
-        such as ``no-saved-data-in-event``, ``no-blank-instance``, ``unknown-input`` or the logic module's own unsupported name (information only)."""
-        outcome = self._run(context)
+        such as ``no-saved-data-in-event``, ``no-blank-instance``, ``unknown-input`` or the logic module's own unsupported name (information only).
+
+        ``explain_all`` also judges the parts of every condition ``logic_texts`` lists for the viewed event that the evaluation did not judge itself
+        (a field's branching logic when its form is not used in the event, say), so ``parts`` has an entry for each condition the What if tab shows."""
+        outcome = self._run(context, explain_all)
         return {
             "results": {key: _info_to_json(info) for key, info in outcome.results.items()},
             "blank": sorted(outcome.blank),

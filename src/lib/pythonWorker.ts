@@ -6,5 +6,5 @@ import { createPythonBackend } from './pythonRuntime';
 
 const handle = createWorkerHandler(createPythonBackend());
 self.onmessage = function receive(event: MessageEvent<WorkerRequest>): void {
-  void handle(event.data).then(function reply(answer) { self.postMessage(answer); });
+  void handle(event.data, function progress(report) { self.postMessage(report); }).then(function reply(answer) { self.postMessage(answer); });
 };

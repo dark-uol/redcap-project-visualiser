@@ -13,18 +13,27 @@ export interface PythonBackend {
   /** Evaluate for engine `engineId` (`context` is JSON); answers the engine's JSON result. */
   evaluate(engineId: number, context: string): string;
   destroy(engineId: number): void;
+  /** Parse a project from its ODM XML and build the engine `engineId` (model and queries) in the worker; `onProgress` is told each stage as it begins. */
+  loadXml(engineId: number, xml: string, onProgress?: (stage: string) => void): void;
+  /** Answer one request about the loaded project (`request` is JSON, see `Engine.handle`); answers JSON text. */
+  ask(engineId: number, request: string): string;
 }
 
 export type WorkerRequestBody =
   | { kind: 'init'; indexURL?: string }
   | { kind: 'load'; engineId: number; metadata: string }
   | { kind: 'evaluate'; engineId: number; context: string }
-  | { kind: 'destroy'; engineId: number };
+  | { kind: 'destroy'; engineId: number }
+  | { kind: 'loadXml'; engineId: number; xml: string }
+  | { kind: 'ask'; engineId: number; request: string };
 
 export type WorkerRequest = WorkerRequestBody & { id: number };
 
-/** A reply echoes the id of its request. Errors cross as `{error: true, message}`; the handler never throws. */
-export type WorkerReply = { id: number; result: unknown } | { id: number; error: true; message: string };
+/**
+ * A reply echoes the id of its request. Errors cross as `{error: true, message}`; the handler never throws. A request that reports
+ * progress (a load) first sends any number of `{id, progress}` messages, then its one result or error.
+ */
+export type WorkerReply = { id: number; result: unknown } | { id: number; error: true; message: string } | { id: number; progress: string };
 
 /** The rejection of a request whose reply arrived after a newer request of the same kind (one that asked for `latestOnly`). */
 export class StaleReplyError extends Error {
@@ -35,19 +44,23 @@ export class StaleReplyError extends Error {
 }
 
 /** Worker side: answer one request at a time, in arrival order, whatever the backend takes to answer (loading is async). */
-export function createWorkerHandler(backend: PythonBackend): (request: WorkerRequest) => Promise<WorkerReply> {
+export function createWorkerHandler(backend: PythonBackend): (request: WorkerRequest, onProgress?: (reply: WorkerReply) => void) => Promise<WorkerReply> {
   let queue: Promise<unknown> = Promise.resolve();
-  async function run(request: WorkerRequest): Promise<unknown> {
+  async function run(request: WorkerRequest, onProgress?: (reply: WorkerReply) => void): Promise<unknown> {
     switch (request.kind) {
       case 'init': return backend.init(request.indexURL);
       case 'load': backend.load(request.engineId, request.metadata); return null;
       case 'evaluate': return backend.evaluate(request.engineId, request.context);
       case 'destroy': backend.destroy(request.engineId); return null;
+      case 'loadXml':
+        backend.loadXml(request.engineId, request.xml, onProgress ? function report(stage: string): void { onProgress({ id: request.id, progress: stage }); } : undefined);
+        return null;
+      case 'ask': return backend.ask(request.engineId, request.request);
     }
   }
-  return function handle(request: WorkerRequest): Promise<WorkerReply> {
+  return function handle(request: WorkerRequest, onProgress?: (reply: WorkerReply) => void): Promise<WorkerReply> {
     const reply = queue.then(function answer(): Promise<WorkerReply> {
-      return run(request).then(
+      return run(request, onProgress).then(
         function succeeded(result): WorkerReply { return { id: request.id, result }; },
         function failed(error: unknown): WorkerReply { return { id: request.id, error: true, message: error instanceof Error ? error.message : String(error) }; },
       );
@@ -62,7 +75,7 @@ export interface WorkerClient {
    * Send a request and resolve with its result; reject with the worker's error message. With `latestOnly`, a reply that arrives
    * after a newer `latestOnly` request of the same kind was sent is dropped and the promise rejects with `StaleReplyError`.
    */
-  request(body: WorkerRequestBody, options?: { latestOnly?: boolean }): Promise<unknown>;
+  request(body: WorkerRequestBody, options?: { latestOnly?: boolean; onProgress?: (stage: string) => void }): Promise<unknown>;
   /** Feed a reply from the transport. A reply with an unknown id (already settled) is ignored. */
   receive(reply: WorkerReply): void;
 }
@@ -70,7 +83,7 @@ export interface WorkerClient {
 /** Main-thread side: number requests, match replies by id, drop stale ones. */
 export function createWorkerClient(send: (request: WorkerRequest) => void): WorkerClient {
   let nextId = 1;
-  const pending = new Map<number, { kind: string; latestOnly: boolean; resolve(value: unknown): void; reject(error: Error): void }>();
+  const pending = new Map<number, { kind: string; latestOnly: boolean; onProgress?: (stage: string) => void; resolve(value: unknown): void; reject(error: Error): void }>();
   const latestIdOfKind = new Map<string, number>();
   return {
     request(body, options = {}) {
@@ -78,13 +91,14 @@ export function createWorkerClient(send: (request: WorkerRequest) => void): Work
       const latestOnly = options.latestOnly === true;
       if (latestOnly) latestIdOfKind.set(body.kind, id);
       return new Promise<unknown>(function register(resolve, reject) {
-        pending.set(id, { kind: body.kind, latestOnly, resolve, reject });
+        pending.set(id, { kind: body.kind, latestOnly, onProgress: options.onProgress, resolve, reject });
         send({ ...body, id } as WorkerRequest);
       });
     },
     receive(reply) {
       const entry = pending.get(reply.id);
       if (!entry) return;
+      if ('progress' in reply) { entry.onProgress?.(reply.progress); return; }
       pending.delete(reply.id);
       if (entry.latestOnly && (latestIdOfKind.get(entry.kind) ?? 0) > reply.id) entry.reject(new StaleReplyError(entry.kind));
       else if ('error' in reply) entry.reject(new Error(reply.message));

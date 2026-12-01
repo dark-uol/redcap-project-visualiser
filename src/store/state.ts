@@ -20,7 +20,8 @@ export interface WhatIfRow { variable: string; event: string | null }
 /** What-if values by event id (ANY_EVENT for every event), then by variable. */
 type WhatIfValues = Record<string, Record<string, WhatIfValue>>;
 
-export function createState() {
+/** `engine`: which evaluator the What if tab starts with (the TypeScript one, unless the backend has no TypeScript model to give it). */
+export function createState(initial: { engine?: WhatIfEngine } = {}) {
   let modelSeq = 0; // bumps on each file load; history entries from an older file are ignored
   const nextModelSequence = (): number => ++modelSeq;
   const currentModelSequence = (): number => modelSeq;
@@ -29,6 +30,8 @@ export function createState() {
   const [catalogue, setCatalogue] = createSignal<Catalogue | null>(null);
   /** How many loads are in flight (a second drop cancels the first, so normally 0 or 1). */
   const [loading, setLoading] = createSignal(false);
+  /** What a load in flight is doing now ("Starting Python…"), for the loading note; empty when nothing is loading. */
+  const [loadStage, setLoadStage] = createSignal('');
   /** The latest view the service answered, with the request it answers; stale while a newer request is in flight. */
   const [resolvedView, setResolvedView] = createSignal<ResolvedView | null>(null);
   /** The lazy analysis: every part pending until the service answers. */
@@ -90,7 +93,7 @@ export function createState() {
   const [whatIfValues, setWhatIfValues] = createSignal<WhatIfValues>({});
   const [whatIfMode, setWhatIfMode] = createSignal<'survey' | 'form'>('form');
   const [whatIfEvent, setWhatIfEvent] = createSignal<string | null>(null);
-  const [whatIfEngine, setWhatIfEngine] = createSignal<WhatIfEngine>('typescript');
+  const [whatIfEngine, setWhatIfEngine] = createSignal<WhatIfEngine>(initial.engine ?? 'typescript');
   // work out calculated fields and @DEFAULT values from their inputs when none is set (on by default: a project is explored by its inputs)
   const [whatIfDerive, setWhatIfDerive] = createSignal(true);
   const [pythonStatus, setPythonStatus] = createSignal<PythonStatus>({ kind: 'idle' });
@@ -170,7 +173,7 @@ export function createState() {
   const setAnchorCapture = (fn: AnchorCapture | null): void => { anchorCapture = fn; };
 
   return {
-    catalogue, setCatalogue, loading, setLoading, resolvedView, setResolvedView, analysis, setAnalysis,
+    catalogue, setCatalogue, loading, setLoading, loadStage, setLoadStage, resolvedView, setResolvedView, analysis, setAnalysis,
     detailReplies, setDetailReplies, edgesReply, setEdgesReply, structureReplies, setStructureReplies, fileBase, setFileBase, dragOver, setDragOver, loadError, setLoadError,
     focusing, presentation, selection, whatIf,
     instances, setInstances: animated(setInstances), rawSetInstances: setInstances, filters, rawFilters,

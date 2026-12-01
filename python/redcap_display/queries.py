@@ -31,6 +31,9 @@ from .visibility import top_level_default
 #: Largest focus depth the UI allows; also used to measure how much a smaller depth hides.
 MAX_FOCUS_DEPTH = 50
 
+#: Smart variables that follow from the viewed event, so the What if chooser does not offer them (``DERIVED_SMART`` in ``src/lib/whatIfRows.ts``).
+_DERIVED_SMART = frozenset(["event-name", "event-label", "arm-number", "arm-label"])
+
 ALL_TYPES = ("branching", "calc", "piping", "embedding", "actiontag", "formlogic", "logicsrc")
 _VISIBILITY_EDGES = frozenset(["branching", "actiontag", "formlogic"])
 _VISIBILITY_AND_CALCULATION_EDGES = _VISIBILITY_EDGES | {"calc"}
@@ -139,6 +142,12 @@ def edge_id(model: DependencyModel, edge: Edge) -> int:
 def edge_row(model: DependencyModel, edge: Edge) -> JSON:
     """An edge as JSON, with its stable id and its logic text."""
     return {"id": edge_id(model, edge), **edge.to_dict()}
+
+
+def table_row(model: DependencyModel, edge: Edge, form_of: Callable[[str], str]) -> JSON:
+    """A row of the dependencies table: the edge's stable id, ends, type, logic text and flags, and the forms of both ends (no event or smart detail)."""
+    return {"id": edge_id(model, edge), "from": edge.from_, "to": edge.to, "type": edge.type, "expr": edge.expr, "cross": edge.cross,
+            "missing": bool(edge.missing), "fromForm": form_of(edge.from_), "toForm": form_of(edge.to)}
 
 
 def _events(model: DependencyModel) -> List[Dict[str, Any]]:
@@ -1143,33 +1152,22 @@ def node_detail(model: DependencyModel, node_id: str, o: ViewOptions) -> JSON:
     (``form@event``) or a form box id (``@form:f``), which no catalogue holds.
     """
     analysis = model.analysis if model.analysis is not None else analyse(model)
-    info = model.find_node(node_id)
     form_id = _form_id_of_node(model, node_id)
-    event_id: Optional[str] = None
-    if info is None and _INSTANCE_EVENT_SEPARATOR in node_id and group_form_id_of(node_id) is None:
-        candidate = node_id.split(_INSTANCE_EVENT_SEPARATOR, 1)[1]
-        if any(event["id"] == candidate for event in _events(model)):
-            event_id = candidate
-    elif any(event["id"] == node_id for event in _events(model)):
-        event_id = node_id
-    kind = ("ghost" if info is not None and is_ghost(info) else "formNode" if info is not None and is_form_node(info)
-            else "logicNode" if info is not None and is_logic_node(info) else "field" if info is not None
-            else "form" if node_id in model.forms_by_id or group_form_id_of(node_id) is not None
-            else "instance" if form_id is not None else "event" if event_id is not None else "unknown")
+    is_event = any(event["id"] == node_id for event in _events(model))
     reply: JSON = {
         "id": node_id,
-        "kind": kind,
-        "form": form_id,
-        "event": event_id,
         "incoming": [edge_row(model, edge) for edge in analysis.inn.get(node_id, [])],
         "outgoing": [edge_row(model, edge) for edge in analysis.out.get(node_id, [])],
+        "linkedFields": [],
+        "crossFormEdges": [],
+        "eventEdges": {"readFromEvent": [], "readsOtherEvents": []},
         "neighbors": {direction: neighbors(model, o, node_id, direction) for direction in ("up", "down", "fup", "fdown")},
     }
-    if form_id is not None and form_id in model.forms_by_id:
+    if form_id is not None and form_id in model.forms_by_id and node_id in model.forms_by_id:
         reply["linkedFields"] = linked_fields_of(model, o, form_id)
         reply["crossFormEdges"] = [edge_row(model, edge) for edge in cross_form_edges(model, form_id)]
-    if event_id is not None:
-        read_from, reads_other = event_edges(model, event_id)
+    if is_event:
+        read_from, reads_other = event_edges(model, node_id)
         reply["eventEdges"] = {"readFromEvent": [edge_row(model, edge) for edge in read_from],
                                "readsOtherEvents": [edge_row(model, edge) for edge in reads_other]}
     return reply
@@ -1199,7 +1197,7 @@ def edges_page(model: DependencyModel, query: str, o: ViewOptions, limit: int) -
     """The first ``limit`` rows of the dependencies table and how many rows match in all."""
     matching = filter_edges(model, o, query)
     form_of = _form_of(model)
-    rows = [{**edge_row(model, edge), "fromForm": form_of(edge.from_), "toForm": form_of(edge.to)} for edge in matching[:max(0, limit)]]
+    rows = [table_row(model, edge, form_of) for edge in matching[:max(0, limit)]]
     return {"rows": rows, "total": len(matching)}
 
 
@@ -1428,9 +1426,14 @@ class Project:
         self._structure: Dict[Tuple[str, bool], JSON] = {}
 
     @classmethod
-    def from_xml(cls, text: str) -> "Project":
-        """Load from the text of a REDCap CDISC ODM metadata file."""
-        return cls(parse_odm(text))
+    def from_xml(cls, text: str, progress: Optional[Callable[[str], None]] = None) -> "Project":
+        """Load from the text of a REDCap CDISC ODM metadata file. ``progress`` is told which stage has begun (``"parsing"``, ``"building"``)."""
+        if progress is not None:
+            progress("parsing")
+        parsed = parse_odm(text)
+        if progress is not None:
+            progress("building")
+        return cls(parsed)
 
     def summary(self) -> JSON:
         """Counts for the load report."""
@@ -1439,44 +1442,53 @@ class Project:
                 "events": len(_events(model)), "edges": len(model.edges), "ghosts": len(model.ghosts)}
 
     def catalogue(self) -> JSON:
-        """The project and every node of the model (fields, undefined references, display-logic and logic-source nodes)."""
+        """What the main thread keeps about the project: the whole parsed project (no edges), every other kind of node (undefined references,
+        display-logic nodes, logic-source nodes: the model's own dicts), the ``<form>_complete`` status fields the project does not define itself,
+        cheap counts, which fields carry logic, and the smart variable names the
+        project's logic uses (the What if chooser's). Fields are in ``parsed.fields``; the edges and the analysis stay here."""
         model = self.model
-        nodes: List[JSON] = []
-        for variable in model.by_var:
-            info = model.by_var[variable]
-            nodes.append({"id": variable, "kind": "field", "form": info["form"], "label": info.get("label", ""), "type": info.get("type", ""),
-                          "synthetic": bool(info.get("synthetic"))})
-        for variable, info in model.ghosts.items():
-            nodes.append({"id": variable, "kind": "ghost", "form": info["form"], "label": info["label"], "type": info["type"]})
-        for variable, info in model.form_nodes.items():
-            nodes.append({"id": variable, "kind": "formNode", "form": info["form"], "label": info["label"], "type": info["type"], "logic": info["logic"],
-                          "logicEvents": info["logicEvents"]})
-        for variable, info in model.logic_nodes.items():
-            nodes.append({"id": variable, "kind": "logicNode", "form": info["form"], "label": info["label"], "type": info["type"], "logic": info["logic"],
-                          "source": info["kind"]})
-        return {"parsed": self.parsed, "nodes": nodes, "smartDeps": model.smart_deps}
+        fields = self.parsed.get("fields") or []
+        by_defined = {item["variable"]: item for item in fields}
+        smart_names: Dict[str, None] = {}
+        for dependencies in model.smart_deps.values():
+            for dependency in dependencies:
+                for name in dependency["smart"]:
+                    if name not in _DERIVED_SMART:
+                        smart_names[name] = None
+        return {
+            "parsed": self.parsed,
+            "syntheticFields": [info for info in model.by_var.values() if info.get("synthetic") and info is not by_defined.get(info["variable"])],
+            "ghosts": list(model.ghosts.values()),
+            "formNodes": list(model.form_nodes.values()),
+            "logicNodes": list(model.logic_nodes.values()),
+            "counts": {"fields": len(fields), "dependencies": len(model.edges)},
+            "flags": {item["variable"]: {"branching": bool(item.get("branching")), "calc": bool(item.get("calc"))} for item in fields},
+            "smartNames": list(smart_names),
+        }
 
     def analysis(self) -> JSON:
-        """The analysis (cycles, depth, hubs, ...), worked out once. Edge lists come as ``[from, to, type]`` triples."""
+        """The analysis (cycles, depth, hubs, ...), worked out once, as the project service's ``AnalysisSummary``: edge lists as ``{from, to, type}``
+        triples (no logic text), the number of cross-form edges, and ``pending`` (nothing is, the whole analysis is done at once)."""
         if self._analysis is None:
             analysis = self.model.analysis if self.model.analysis is not None else analyse(self.model)
 
-            def triples(edges: Iterable[Edge]) -> List[List[str]]:
-                return [[edge.from_, edge.to, edge.type] for edge in edges]
+            def triples(edges: Iterable[Edge]) -> List[JSON]:
+                return [{"from": edge.from_, "to": edge.to, "type": edge.type} for edge in edges]
 
             self._analysis = {
+                "pending": {"degrees": False, "structure": False, "references": False},
                 "degree": {variable: {"in": pair[0], "out": pair[1]} for variable, pair in analysis.degree.items()},
+                "chainLength": analysis.chain_length,
                 "isolated": analysis.isolated,
                 "hubs": [list(pair) for pair in analysis.hubs],
                 "heavy": [list(pair) for pair in analysis.heavy],
                 "cycles": analysis.cycles,
                 "maxChain": analysis.max_chain,
                 "longestChain": analysis.longest_chain,
-                "chainLength": analysis.chain_length,
                 "missing": triples(analysis.missing),
-                "crossForm": triples(analysis.cross_form),
                 "forward": triples(analysis.forward),
-                "selfRefs": self.model.self_refs,
+                "crossFormCount": len(analysis.cross_form),
+                "selfRefs": [{"field": item["field"], "type": item["type"]} for item in self.model.self_refs],
             }
         return self._analysis
 

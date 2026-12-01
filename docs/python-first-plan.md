@@ -39,6 +39,22 @@ itself as soon as the page loads, and an `index.html` link would not follow `BAS
 replies: the client supports `latestOnly` per request kind, but `evaluate` does not use it yet, because the store's cache
 holds one request per event and dropping an older one would leave it unanswered; revisit with the `evaluate` resource in 2b.
 
+Step 4 status: `createWorkerProjectService()` (`src/lib/workerProjectService.ts`) is the app's default backend: every `ProjectService`
+method is a request to `Engine.handle` in the worker (`loadXml`, `ask` in `pythonProtocol.ts`; `catalogue`, `analysis`, `view`, `node`, `link`,
+`edges`, `fieldStructure`, `csv`, and `evaluate`, which also returns the judged parts of every condition the What if tab shows). No TypeScript
+parser, model builder, view builder or analysis runs on the main thread while it is used; the What if tab starts on the Python engine. Choosing
+the TypeScript engine in the Engine selector builds a TypeScript model in process, lazily, once per loaded project (it goes with the selector in
+step 5). The in-process service stays for `test/workerBackend.test.ts`, which compares the two over the sample and a synthetic project for every
+method. The store's own tests (`VITEST`) keep using the in-process service, because jsdom has no worker. Load reports `Starting Python…`,
+`Reading the project…`, `Building the dependency model…`, `Preparing the evaluation…` in the loading note.
+Measured in the dev server (unminified, localhost, browser cache warm, not a true cold cache), Chromium in the Browser pane: from page load,
+clicking "Load sample" at once, the first graph is on screen after about 1.1 s (Pyodide starting in the worker, parse and model in Python, layout
+and render); with the runtime already started, about 0.16 s from click to graph. A cold cache (5.5 MB first visit) is not measured here.
+Accepted differences between the backends, all pinned in the test header: Python's edge rows in `node`/`link` carry the table's stable `id`;
+TypeScript throws for the whole-form neighbours of a bare form id or an instance id (the in-process service answers nothing, Python answers);
+conditions Python's evaluation does not judge itself (a field of a form the event does not use) are judged by the TypeScript evaluator in-process
+and by Python in the worker.
+
 ## Architecture
 
 The model lives in the worker. The main thread holds a catalogue and asks explicit, filter-keyed questions.

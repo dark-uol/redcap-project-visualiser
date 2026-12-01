@@ -49,7 +49,7 @@ export interface PythonVisibilityEngine {
 }
 
 /** The local date as `YYYY-MM-DD`, from the JavaScript clock, so "today" matches the TypeScript engine whatever time zone Pyodide assumes. */
-function localIsoDate(): string {
+export function localIsoDate(): string {
   const now = new Date();
   return String(now.getFullYear()).padStart(4, '0') + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
 }
@@ -57,12 +57,13 @@ function localIsoDate(): string {
 let client: WorkerClient | null = null;
 
 /** The one connection to the Python runtime: a Web Worker in the browser, the same protocol in-process where there is none (Node). */
-function connection(): WorkerClient {
+export function pythonConnection(): WorkerClient {
   if (client) return client;
   if (typeof Worker === 'undefined') {
     const handle = createWorkerHandler(createPythonBackend());
     const inProcess: WorkerClient = createWorkerClient(function send(request) {
-      void handle(request).then(function reply(answer) { queueMicrotask(function deliver() { inProcess.receive(answer); }); });
+      const deliver = (answer: WorkerReply): void => { queueMicrotask(function receiveAnswer() { inProcess.receive(answer); }); };
+      void handle(request, deliver).then(deliver);
     });
     client = inProcess;
   } else {
@@ -76,16 +77,19 @@ function connection(): WorkerClient {
 
 /** Start the worker and load Pyodide now (page load), so the first evaluation does not wait for it. Never rejects. */
 export function preloadPythonRuntime(options: PythonRuntimeOptions = {}): Promise<void> {
-  return connection().request({ kind: 'init', indexURL: options.indexURL }).then(() => undefined, () => undefined);
+  return pythonConnection().request({ kind: 'init', indexURL: options.indexURL }).then(() => undefined, () => undefined);
 }
 
 let nextEngineId = 1;
 
+/** An id for a new engine in the worker; every user of the connection takes theirs here, so they never collide. */
+export function allocateEngineId(): number { return nextEngineId++; }
+
 /** Build an engine for one project. The runtime loads (or is already loading) in the worker; evaluation is a request to it. */
 export async function createPythonVisibility(parsed: ParsedODM, options: PythonRuntimeOptions = {}): Promise<PythonVisibilityEngine> {
-  const connected = connection();
+  const connected = pythonConnection();
   const pythonVersion = String(await connected.request({ kind: 'init', indexURL: options.indexURL }));
-  const engineId = nextEngineId++;
+  const engineId = allocateEngineId();
   await connected.request({ kind: 'load', engineId, metadata: JSON.stringify(pythonMetadata(parsed)) });
   async function evaluateFull(context: PythonContext): Promise<EvaluationReply> {
     const text = String(await connected.request({ kind: 'evaluate', engineId, context: JSON.stringify({ ...context, today: context.today ?? localIsoDate() }) }));

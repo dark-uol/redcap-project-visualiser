@@ -3,7 +3,7 @@ import { StaleReplyError, createWorkerClient, createWorkerHandler } from '../src
 import type { PythonBackend, WorkerReply, WorkerRequest } from '../src/lib/pythonProtocol';
 
 function backendWith(overrides: Partial<PythonBackend> = {}): PythonBackend {
-  return { init: async () => '3.14.0', load: () => undefined, evaluate: (_engineId, context) => context, destroy: () => undefined, ...overrides };
+  return { init: async () => '3.14.0', load: () => undefined, evaluate: (_engineId, context) => context, destroy: () => undefined, loadXml: () => undefined, ask: (_engineId, request) => request, ...overrides };
 }
 
 describe('worker handler', () => {

@@ -164,6 +164,8 @@ export interface LoadOptions {
   name?: string;
   /** A second load aborts the first: an aborted load rejects with an `AbortError` and changes nothing. */
   signal?: AbortSignal;
+  /** Told what the load is doing as it goes (`"Reading the project…"`), for a loading note. */
+  onProgress?: (stage: string) => void;
 }
 
 export interface ProjectService {

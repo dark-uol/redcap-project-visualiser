@@ -180,7 +180,8 @@ class Detail(unittest.TestCase):
         self.assertEqual(sorted(edge["type"] for edge in reply["outgoing"]), ["branching", "piping"])
         self.assertEqual((reply["neighbors"]["down"], reply["neighbors"]["up"]), (["b"], []))
         form_reply = Project(parsed).node("f1", {"types": ["branching"]})
-        self.assertEqual((form_reply["kind"], form_reply["linkedFields"]), ("form", ["a", "b"]))
+        self.assertEqual(form_reply["linkedFields"], ["a", "b"])
+        self.assertEqual((reply["linkedFields"], reply["crossFormEdges"], reply["eventEdges"]), ([], [], {"readFromEvent": [], "readsOtherEvents": []}))
         self.assertEqual([edge["type"] for edge in form_reply["crossFormEdges"]], ["piping"])
         self.assertTrue(all("expr" in edge and "id" in edge for edge in reply["outgoing"]))
 

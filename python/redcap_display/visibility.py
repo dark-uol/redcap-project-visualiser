@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 from dataclasses import dataclass, field as dataclass_field
-from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple, Union
 
 from .logic import calculation_refusal, references_unknown_event, LogicFieldRef, PhpError, evaluate_calculation, evaluate_condition, evaluate_value, is_space, _piped_text_expression
 
@@ -1584,13 +1584,17 @@ def evaluate_visibility(model: Model, context: Context) -> Dict[str, VisibilityI
     return evaluate_visibility_full(model, context).results
 
 
-def evaluate_visibility_full(model: Model, context: Context) -> VisibilityOutcome:
+def evaluate_visibility_full(model: Model, context: Context, also_explain: Sequence[Tuple[str, Optional[str]]] = ()) -> VisibilityOutcome:
     """The visibility of every field and form node, the fields it treated as blank, and the values it worked out.
 
     The blank set lets a caller judge a piece of logic again exactly as it was judged here (TypeScript ``explainLogic``).
 
     Keys are field variables and form node ids. A field of a repeating form the context holds instances of has one result per
     instance instead, keyed ``variable#instance``; the blank set uses the same keys.
+
+    ``also_explain`` is a list of ``(condition, form)`` the caller wants the parts of too (conditions the evaluation itself did not judge in this
+    event, such as a field of a form the event does not use): they are judged exactly as the evaluation judges a condition outside any instance,
+    after it, and only add entries to ``parts``. Nothing else about the outcome depends on it.
     """
     # what to judge: each field once, or once per instance when it is in a repeating form the context holds instances of
     cells: List[Tuple[FieldInfo, Optional[int]]] = []
@@ -1642,7 +1646,7 @@ def evaluate_visibility_full(model: Model, context: Context) -> VisibilityOutcom
             break
     evaluator = _make_evaluate(model, context, blank_cells)
     derived = evaluator.derived_values()
-    return VisibilityOutcome(current, {cell_key(variable, instance) for variable, instance in blank_cells}, derived, _explained_parts(judged, round_evaluate), dict(evaluator.declined))
+    return VisibilityOutcome(current, {cell_key(variable, instance) for variable, instance in blank_cells}, derived, _explained_parts(judged + [(text, None, form) for text, form in also_explain], round_evaluate), dict(evaluator.declined))
 
 
 def _explained_parts(judged: List[Tuple[str, Optional[Cell], Optional[str]]], evaluate: Evaluate) -> Dict[str, List[Dict[str, Any]]]:

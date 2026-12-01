@@ -11,10 +11,11 @@ const sources = import.meta.glob('../../python/redcap_display/*.py', { query: '?
 export interface PyodideRuntime {
   FS: { mkdirTree(path: string): void; writeFile(path: string, data: string): void };
   runPython(code: string): unknown;
-  pyimport(name: string): { Engine: (metadata: string) => PythonEngineProxy };
+  pyimport(name: string): { Engine: ((metadata: string) => PythonEngineProxy) & { from_xml(text: string, environment?: undefined, progress?: (stage: string) => void): PythonEngineProxy } };
 }
 export interface PythonEngineProxy {
   evaluate_json(context: string): string;
+  handle_json(request: string): string;
   destroy(): void;
 }
 
@@ -67,6 +68,10 @@ export function createPythonBackend(): PythonBackend {
       engines.set(engineId, loaded().pyimport('redcap_display').Engine(metadata));
     },
     evaluate(engineId, context) { return engineFor(engineId).evaluate_json(context); },
+    loadXml(engineId, xml, onProgress) {
+      engines.set(engineId, loaded().pyimport('redcap_display').Engine.from_xml(xml, undefined, onProgress));
+    },
+    ask(engineId, request) { return engineFor(engineId).handle_json(request); },
     destroy(engineId) {
       engines.get(engineId)?.destroy();
       engines.delete(engineId);

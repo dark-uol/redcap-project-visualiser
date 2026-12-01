@@ -10,15 +10,21 @@ import { createLoading } from './loading';
 import { createDownloads } from './downloads';
 import { createProjectRequests } from './requests';
 import { createInProcessProjectService } from '../lib/projectService';
+import { createWorkerProjectService } from '../lib/workerProjectService';
 
 export { MAX_AUTO_EDGES, TYPE_KEYS, clampDepth, need } from './common';
 export type { Tab, Navigation } from './common';
 
 // Order matters: exploration effects, then the render effect, then the history effect (as before the split).
 const app = createRoot(() => {
-  const state = createState();
+  // Python (in the Pyodide worker) answers everything. The store's own tests run under jsdom, where there is no worker and Pyodide would load in
+  // the test process for every file, so they use the in-process service they mock; the two backends are compared in test/workerBackend.test.ts.
+  const usesWorker = !import.meta.env['VITEST'];
+  // The TypeScript evaluator needs a TypeScript model, which the worker backend does not build: Python is the engine unless someone asks otherwise.
+  const state = createState({ engine: usesWorker ? 'python' : 'typescript' });
   const derived = createDerived(state);
-  const service = createInProcessProjectService({ pythonIndexURL: import.meta.env.BASE_URL + 'pyodide/', onPythonStatus: state.whatIf.setPythonStatus });
+  const serviceOptions = { pythonIndexURL: import.meta.env.BASE_URL + 'pyodide/', onPythonStatus: state.whatIf.setPythonStatus };
+  const service = usesWorker ? createWorkerProjectService(serviceOptions) : createInProcessProjectService(serviceOptions);
   const requests = createProjectRequests(state, derived, service);
   const exploration = createExplorationActions(state, derived, requests);
   setupRendering(state, derived);
@@ -29,7 +35,7 @@ const app = createRoot(() => {
 });
 
 export const {
-  catalogue, loading, analysis, nodeReply, linkReply, edgesReply, structureOf, fileBase, dragOver, setDragOver, loadError, focusing, presentation, selection, whatIf, visibility, visibilityIn,
+  catalogue, loading, loadStage, analysis, nodeReply, linkReply, edgesReply, structureOf, fileBase, dragOver, setDragOver, loadError, focusing, presentation, selection, whatIf, visibility, visibilityIn,
   instances, setInstances, filters,
   expanded, expandedEvents, explore, setExplore, depQ, setDepQ, fieldQ, setFieldQ,
   svgEl, svgView, busy, renderMsg, forcedFor, setForcedFor, mxCell, setMxCell, captureAnchor, setAnchorCapture,

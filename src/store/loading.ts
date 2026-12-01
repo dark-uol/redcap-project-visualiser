@@ -13,7 +13,7 @@ export function createLoading(
   service: ProjectService,
 ) {
   const {
-    setCatalogue, setLoading, setFileBase, setLoadError, setExplore, setExpanded, nextModelSequence,
+    setCatalogue, setLoading, setLoadStage, setFileBase, setLoadError, setExplore, setExpanded, nextModelSequence,
   } = state;
   const { setFormQ, setFormsOn, setEventsOn, setCrossOnly, setInstanceOnly, setTypesOn } = state.rawFilters;
   const { setDir, setRenderer, setLineWidths } = state.presentation;
@@ -30,8 +30,9 @@ export function createLoading(
     const controller = new AbortController();
     current = controller;
     setLoading(true);
+    setLoadStage('');
     try {
-      const loaded = await service.load(text, { name, signal: controller.signal });
+      const loaded = await service.load(text, { name, signal: controller.signal, onProgress: (stage) => { if (token === loadToken) setLoadStage(stage); } });
       if (token !== loadToken) return; // a later load took over
       // Everything below runs in one synchronous block, so no render sees the new catalogue with the old project's state.
       nextModelSequence();
@@ -49,7 +50,7 @@ export function createLoading(
     } catch (e) {
       if (token === loadToken) setLoadError(errorMessage(e));
     } finally {
-      if (token === loadToken) setLoading(false);
+      if (token === loadToken) { setLoading(false); setLoadStage(''); }
     }
   }
   async function loadSample(): Promise<void> {
