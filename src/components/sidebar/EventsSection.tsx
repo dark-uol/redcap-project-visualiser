@@ -1,7 +1,7 @@
 import { createMemo } from 'solid-js';
 import { withFlags } from '../../lib/flags';
 import type { Arm, EventDef } from '../../lib/types';
-import { need, model, filters } from '../../store';
+import { need, catalogue, filters } from '../../store';
 import { EventsSectionView } from './EventsSectionView';
 import type { ArmRow } from './EventsSectionView';
 
@@ -9,10 +9,10 @@ const { eventsOn, setEventsOn, crossOnly, setCrossOnly, instanceOnly, setInstanc
 
 /** Connector: the events and arms from the model, with the event ticks and the two event filters read from and written to the store. */
 export default function EventsSection() {
-  const events = (): EventDef[] => need(model()).parsed.events;
+  const events = (): EventDef[] => need(catalogue()).parsed.events;
   // Rows depend only on the model, so they keep their identity while the ticks change.
   const armRows = createMemo((): ArmRow[] => {
-    const parsed = need(model()).parsed;
+    const parsed = need(catalogue()).parsed;
     const armList: Arm[] = parsed.arms.length ? parsed.arms : [{ num: '', name: '' }];
     return armList.map((arm) => ({ num: arm.num, name: arm.name, events: parsed.events.filter((event) => !arm.num || event.arm === arm.num) }));
   });

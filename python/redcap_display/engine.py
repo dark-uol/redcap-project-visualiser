@@ -13,6 +13,7 @@ import re
 from typing import Any, Dict, Mapping, Optional, Union
 
 from .logic import INSTANCE_NAMES, _parse_injected_now, _parse_injected_today
+from .queries import Project
 from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityOutcome, build_model, evaluate_visibility_full
 
 
@@ -88,8 +89,42 @@ class Engine:
         project = json.loads(parsed) if isinstance(parsed, str) else parsed
         _refuse_metadata_without_validation_or_codes(project)
         self._model = build_model(project)
+        self._parsed = project
+        self._project: Optional[Project] = None   # the dependency model and its queries, built on the first call that needs it
         self._environment = dict(environment or {})
         self._browser_project: Optional[Any] = None   # the page's view of the model, built on the first ``evaluate_browser``
+
+    @classmethod
+    def from_xml(cls, text: str, environment: Optional[Mapping[str, str]] = None) -> "Engine":
+        """Load a REDCap CDISC ODM metadata file: parse it (``odm.parse_odm``) and build the dependency model, kept in memory."""
+        project = Project.from_xml(text)
+        engine = cls(project.parsed, environment)
+        engine._project = project
+        return engine
+
+    @property
+    def project(self) -> Project:
+        """The dependency model of the loaded project and the questions asked of it (views, neighbours, node detail, table rows, CSV)."""
+        if self._project is None:
+            self._project = Project(self._parsed)
+        return self._project
+
+    def handle(self, request: Union[str, Mapping[str, Any]]) -> Any:
+        """One request about the model, as plain JSON-serialisable data. ``request["kind"]`` is one of:
+
+        * ``catalogue`` / ``summary`` / ``analysis``: the project and its nodes, load counts, and the analysis (worked out once).
+        * ``view`` (``filter``): the nodes, edges and groups of the graph for that filter.
+        * ``node`` (``id``, ``filter``): one node's unfiltered edges, linked fields, cross-form and event edges, and neighbour ids in all four directions.
+        * ``neighbors`` (``id``, ``direction``, ``filter``), ``link`` (``from``, ``to``, ``filter``): one direction's ids; one form-to-form link.
+        * ``edges`` (``query``, ``filter``, ``limit``): the first ``limit`` rows of the dependencies table with their stable ids, and the total.
+        * ``csv`` (optional ``types``): the dependency list as CSV text.
+        * ``fieldStructure`` (``id``, ``derive``, optional ``event``): what a field affects, its controllers, calculation chain and events.
+        """
+        return self.project.handle(request)
+
+    def handle_json(self, request: Union[str, Mapping[str, Any]]) -> str:
+        """``handle`` as JSON text, the one call the browser makes across the bridge."""
+        return json.dumps(self.handle(request))
 
     def _forms_of_event(self, event: str, info: Any) -> list:
         """The forms of an event; a project without events (``events: []``) has every form, under event ``""``."""

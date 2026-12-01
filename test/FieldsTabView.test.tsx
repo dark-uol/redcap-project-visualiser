@@ -57,4 +57,28 @@ describe('FieldsTabView', () => {
     expect(variables()).toEqual(['a', 'b', 'c']);
     expect(header('Dependent chain').getAttribute('aria-sort')).toBe('none');
   });
+
+  describe('while the analysis is pending', () => {
+    const pendingRows = [row({ variable: 'b', dependsOn: null, usedBy: null, chainLength: null }), row({ variable: 'a', dependsOn: null, usedBy: null, chainLength: null })];
+    const render = () => renderComponent(() => <FieldsTabView rows={pendingRows} pending query="" onQueryChange={() => {}} onSelectField={() => {}} />);
+    const header = (container: HTMLElement, title: string) => [...container.querySelectorAll('th')].find((th) => th.textContent?.startsWith(title)) as HTMLElement;
+
+    it('shows a placeholder in the three analysis cells and a calculating note', () => {
+      const container = render();
+      const cells = [...container.querySelectorAll('tbody tr:first-child td')].map((td) => td.textContent);
+      expect(cells.slice(4)).toEqual(['…', '…', '…']);
+      expect(container.querySelector('[role="status"]')?.textContent).toContain('calculating');
+    });
+
+    it('does not let the three analysis columns be sorted, while the others still sort', async () => {
+      const container = render();
+      ['Depends on', 'Used by', 'Dependent chain'].forEach((title) => {
+        expect(header(container, title).querySelector('button')!.disabled).toBe(true);
+      });
+      expect(header(container, 'Variable').querySelector('button')!.disabled).toBe(false);
+      (header(container, 'Variable').querySelector('button') as HTMLElement).click();
+      await Promise.resolve();
+      expect([...container.querySelectorAll('tbody tr td:first-child')].map((td) => td.textContent)).toEqual(['a', 'b']);
+    });
+  });
 });

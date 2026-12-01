@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import * as store from '../src/store';
 import { renderEngine } from '../src/lib/renderers';
+import { untilSettled } from './storeHelpers';
 
 vi.mock('../src/lib/renderers', async (importOriginal) => {
   const original = await importOriginal<typeof import('../src/lib/renderers')>();
@@ -61,10 +62,10 @@ ${eventRefs}
 </ODM>`;
 }
 
-/** Writes followed by a flush, so reads see the new values. */
-const settle = (write: () => void): void => {
+/** Writes followed by waiting for Solid and the service, so reads see the new values and view. */
+const settle = async (write: () => void): Promise<void> => {
   write();
-  flush();
+  await untilSettled(store);
 };
 
 /** Lets the (async) render step that the effect started finish. */
@@ -86,7 +87,7 @@ async function expectGuardThenRenderAnyway(rendererName: 'swimlane' | 'elk'): Pr
   expect(renderLayoutMock).not.toHaveBeenCalled();
 
   // what the "Render anyway" button does (GraphView.tsx)
-  settle(() => store.setForcedFor(store.dotSrc()));
+  await settle(() => store.setForcedFor(store.dotSrc()));
   expect(store.tooBig()).toBe(false);
   await letRenderSettle();
   expect(renderLayoutMock).toHaveBeenCalledTimes(1);
@@ -94,55 +95,55 @@ async function expectGuardThenRenderAnyway(rendererName: 'swimlane' | 'elk'): Pr
   expect(store.svgEl()).not.toBeNull();
 }
 
-afterEach(() => {
-  settle(() => store.setForcedFor(''));
+afterEach(async () => {
+  await settle(() => store.setForcedFor(''));
 });
 
 describe('large-graph guard on a longitudinal project, form level with instances', () => {
-  beforeEach(() => {
-    store.loadText(buildProject(FORM_EVENT_COUNT, false), 'synthetic');
-    flush();
-    settle(() => { store.selection.setLevel('form'); store.setInstances(true); store.setForcedFor(''); });
+  beforeEach(async () => {
+    await store.loadText(buildProject(FORM_EVENT_COUNT, false), 'synthetic');
+    await untilSettled(store);
+    await settle(() => { store.selection.setLevel('form'); store.setInstances(true); store.setForcedFor(''); });
     renderLayoutMock.mockClear();
   });
 
-  it('exceeds the limit with the synthetic project', () => {
+  it('exceeds the limit with the synthetic project', async () => {
     expect(store.view()!.level).toBe('form');
     expect(store.view()!.instances).toBe(true);
     expect(store.view()!.edges.length).toBeGreaterThan(store.MAX_AUTO_EDGES);
   });
 
   it('holds back Swimlane until "Render anyway"', async () => {
-    settle(() => store.presentation.setRenderer('swimlane'));
+    await settle(() => store.presentation.setRenderer('swimlane'));
     await expectGuardThenRenderAnyway('swimlane');
   });
 
   it('holds back ELK until "Render anyway"', async () => {
-    settle(() => store.presentation.setRenderer('elk'));
+    await settle(() => store.presentation.setRenderer('elk'));
     await expectGuardThenRenderAnyway('elk');
   });
 });
 
 describe('large-graph guard on a longitudinal project, event level', () => {
-  beforeEach(() => {
-    store.loadText(buildProject(EVENT_LEVEL_EVENT_COUNT, true), 'synthetic');
-    flush();
-    settle(() => { store.selection.setLevel('event'); store.setForcedFor(''); });
+  beforeEach(async () => {
+    await store.loadText(buildProject(EVENT_LEVEL_EVENT_COUNT, true), 'synthetic');
+    await untilSettled(store);
+    await settle(() => { store.selection.setLevel('event'); store.setForcedFor(''); });
     renderLayoutMock.mockClear();
   });
 
-  it('exceeds the limit with the synthetic project', () => {
+  it('exceeds the limit with the synthetic project', async () => {
     expect(store.view()!.level).toBe('event');
     expect(store.view()!.edges.length).toBeGreaterThan(store.MAX_AUTO_EDGES);
   });
 
   it('holds back Swimlane until "Render anyway"', async () => {
-    settle(() => store.presentation.setRenderer('swimlane'));
+    await settle(() => store.presentation.setRenderer('swimlane'));
     await expectGuardThenRenderAnyway('swimlane');
   });
 
   it('holds back ELK until "Render anyway"', async () => {
-    settle(() => store.presentation.setRenderer('elk'));
+    await settle(() => store.presentation.setRenderer('elk'));
     await expectGuardThenRenderAnyway('elk');
   });
 });

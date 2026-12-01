@@ -1,5 +1,5 @@
 import { Show } from 'solid-js';
-import { need, model } from '../store';
+import { need, catalogue } from '../store';
 import ViewSection from './sidebar/ViewSection';
 import DependencyTypesSection from './sidebar/DependencyTypesSection';
 import NavigationSection from './sidebar/NavigationSection';
@@ -12,7 +12,7 @@ export default function Sidebar() {
       <ViewSection />
       <DependencyTypesSection />
       <NavigationSection />
-      <Show when={(need(model()).parsed.events || []).length}>
+      <Show when={(need(catalogue()).parsed.events || []).length}>
         <EventsSection />
       </Show>
       <FormsSection />

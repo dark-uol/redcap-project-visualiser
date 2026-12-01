@@ -8,6 +8,8 @@ import { setupRendering } from './rendering';
 import { createNavigation } from './navigation';
 import { createLoading } from './loading';
 import { createDownloads } from './downloads';
+import { createProjectRequests } from './requests';
+import { createInProcessProjectService } from '../lib/projectService';
 
 export { MAX_AUTO_EDGES, TYPE_KEYS, clampDepth, need } from './common';
 export type { Tab, Navigation } from './common';
@@ -16,19 +18,21 @@ export type { Tab, Navigation } from './common';
 const app = createRoot(() => {
   const state = createState();
   const derived = createDerived(state);
+  const service = createInProcessProjectService();
+  const requests = createProjectRequests(state, derived, service);
   const exploration = createExplorationActions(state, derived);
   setupRendering(state, derived);
   const navigation = createNavigation(state);
-  const loading = createLoading(state, navigation);
+  const loading = createLoading(state, navigation, requests, service);
   const downloads = createDownloads(state, derived);
-  return { ...state, ...derived, ...exploration, ...navigation, ...loading, ...downloads };
+  return { ...state, ...derived, ...requests, ...exploration, ...navigation, ...loading, ...downloads };
 });
 
 export const {
-  model, fileBase, dragOver, setDragOver, loadError, focusing, presentation, selection, whatIf, visibility, visibilityIn,
+  catalogue, tsModel, loading, analysis, nodeReply, linkReply, fileBase, dragOver, setDragOver, loadError, focusing, presentation, selection, whatIf, visibility, visibilityIn,
   instances, setInstances, filters,
   expanded, expandedEvents, explore, setExplore, depQ, setDepQ, fieldQ, setFieldQ,
   svgEl, svgView, busy, renderMsg, forcedFor, setForcedFor, mxCell, setMxCell, captureAnchor, setAnchorCapture,
-  opts, view, effectiveRenderer, dotSrc, mermaidSrc, tooBig, instanceMode, exploreVisible, currentExploration, formLabel,
+  opts, view, currentView, effectiveRenderer, dotSrc, mermaidSrc, tooBig, instanceMode, exploreVisible, currentExploration, formLabel,
   expandRef, collapseRef, toggleExpandForm, toggleExpandEvent, loadText, loadSample, readFile, downloadMermaid, downloadDot, downloadCsv, downloadSvg, jumpToField, pickNode,
 } = app;

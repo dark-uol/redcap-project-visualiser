@@ -25,7 +25,7 @@ const observedAcrossConfigs: KnownDifference[] = [];
 describe('click parity on the sample', () => {
   for (const config of CONFIGS) {
     it(`${config.name}: every element resolves like the reference engine`, async () => {
-      config.apply();
+      await config.apply();
       const reference = await clickActions(REFERENCE_ENGINE);
       const observed: KnownDifference[] = [];
       for (const engine of DRAWABLE_ENGINES) {

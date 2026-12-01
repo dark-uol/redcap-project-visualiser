@@ -1,5 +1,5 @@
 /* Graph tab: connector that reads the store and renders GraphViewView with the detail panel beside it. */
-import { model, view, selection, presentation,svgEl, svgView, busy, renderMsg, tooBig, setForcedFor, dotSrc, setAnchorCapture } from '../store';
+import { catalogue, view, selection, presentation,svgEl, svgView, busy, renderMsg, tooBig, setForcedFor, dotSrc, setAnchorCapture } from '../store';
 import type { ClickAction } from './hitTest';
 import Detail from './Detail';
 import { GraphViewView } from './GraphViewView';
@@ -7,7 +7,7 @@ import { GraphViewView } from './GraphViewView';
 const { tab, level, selected, setSelected, setSelectedKeepingEdge, setSelectedEdge } = selection;
 
 export default function GraphView() {
-  const isForm = (id: string): boolean => !!model()?.formsById.has(id);
+  const isForm = (id: string): boolean => !!catalogue()?.formsById.has(id);
   const applyClickAction = function applyClickAction(action: ClickAction): void {
     if (action.type === 'edge') { setSelectedKeepingEdge(null); setSelectedEdge({ from: action.from, to: action.to }); }
     else if (action.type === 'select') setSelected(action.id);

@@ -5,44 +5,45 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { download } from '../src/lib/download';
 import * as store from '../src/store';
+import { untilSettled } from './storeHelpers';
 import type { FormPair } from '../src/lib/types';
 
 vi.mock('../src/lib/download', () => ({ download: vi.fn() }));
 
 const sampleXml: string = sampleRaw;
 
-/** Loads text as the app does and settles Solid's batched updates. */
-const load = (text: string, name?: string): void => {
-  store.loadText(text, name);
-  flush();
+/** Loads text as the app does and waits for the project and its first view. */
+const load = async (text: string, name?: string): Promise<void> => {
+  await store.loadText(text, name);
+  await untilSettled(store);
 };
 
-/** Shorthand for a write followed by a flush, so reads see the new value. */
-const settle = (write: () => void): void => {
+/** Shorthand for a write followed by waiting for Solid and the service, so reads see the new value and view. */
+const settle = async (write: () => void): Promise<void> => {
   write();
-  flush();
+  await untilSettled(store);
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
-  load(sampleXml, 'sample');
+  await load(sampleXml, 'sample');
   // swimlane is the default renderer and implies instances; these tests exercise the plain Graphviz view
-  settle(() => { store.setInstances(false); store.presentation.setRenderer('graphviz'); });
+  await settle(() => { store.setInstances(false); store.presentation.setRenderer('graphviz'); });
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
 });
 
 describe('clampDepth', () => {
-  it('clamps to 1..50 and rounds', () => {
+  it('clamps to 1..50 and rounds', async () => {
     expect(store.clampDepth(0)).toBe(1);
     expect(store.clampDepth(99)).toBe(50);
     expect(store.clampDepth(3.6)).toBe(4);
     expect(store.clampDepth(7)).toBe(7);
   });
 
-  it('falls back to 1 for non-numeric input', () => {
+  it('falls back to 1 for non-numeric input', async () => {
     expect(store.clampDepth('x')).toBe(1);
     expect(store.clampDepth(undefined)).toBe(1);
     expect(store.clampDepth(NaN)).toBe(1);
@@ -50,37 +51,37 @@ describe('clampDepth', () => {
 });
 
 describe('need', () => {
-  it('returns the value when present, including falsy non-nullish values', () => {
+  it('returns the value when present, including falsy non-nullish values', async () => {
     expect(store.need(5)).toBe(5);
     expect(store.need(0)).toBe(0);
     expect(store.need('')).toBe('');
   });
 
-  it('throws when null or undefined', () => {
+  it('throws when null or undefined', async () => {
     expect(() => store.need(null)).toThrow('No project loaded');
     expect(() => store.need(undefined)).toThrow('No project loaded');
   });
 });
 
 describe('loadText', () => {
-  it('sets the model and derives fileBase from the name', () => {
-    expect(store.model()).not.toBeNull();
+  it('sets the model and derives fileBase from the name', async () => {
+    expect(store.catalogue()).not.toBeNull();
     expect(store.fileBase()).toBe('sample');
   });
 
-  it('strips .xml case-insensitively and replaces unsafe characters in fileBase', () => {
-    load(sampleXml, 'my study (v2).XML');
+  it('strips .xml case-insensitively and replaces unsafe characters in fileBase', async () => {
+    await load(sampleXml, 'my study (v2).XML');
     expect(store.fileBase()).toBe('my_study_v2_');
   });
 
-  it('resets navigation to the default state', () => {
-    settle(() => {
+  it('resets navigation to the default state', async () => {
+    await settle(() => {
       store.selection.setTab('matrix');
       store.selection.setLevel('field');
       store.focusing.setFocus('age');
       store.selection.setSelected('age');
     });
-    load(sampleXml, 'sample');
+    await load(sampleXml, 'sample');
     expect(store.selection.tab()).toBe('graph');
     expect(store.selection.level()).toBe('form');
     expect(store.focusing.focus()).toBe('');
@@ -89,40 +90,40 @@ describe('loadText', () => {
     expect(store.focusing.pair()).toBeNull();
   });
 
-  it('resets the view settings (direction, renderer, instances)', () => {
-    settle(() => {
+  it('resets the view settings (direction, renderer, instances)', async () => {
+    await settle(() => {
       store.presentation.setDir('TD');
       store.presentation.setRenderer('mermaid');
       store.setInstances(false);
     });
-    load(sampleXml, 'sample');
+    await load(sampleXml, 'sample');
     expect(store.presentation.dir()).toBe('LR');
     expect(store.presentation.renderer()).toBe('swimlane');
     expect(store.instances()).toBe(true); // the default: one node per form per event
   });
 
-  it('clears a previous load error on success', () => {
-    load('<not xml', 'bad');
+  it('clears a previous load error on success', async () => {
+    await load('<not xml', 'bad');
     expect(store.loadError()).not.toBe('');
-    load(sampleXml, 'sample');
+    await load(sampleXml, 'sample');
     expect(store.loadError()).toBe('');
   });
 
-  it('on invalid XML sets loadError and leaves the previous model', () => {
-    const before = store.model();
-    load('<not xml', 'bad');
+  it('on invalid XML sets loadError and leaves the previous model', async () => {
+    const before = store.catalogue();
+    await load('<not xml', 'bad');
     expect(store.loadError()).not.toBe('');
-    expect(store.model()).toBe(before);
+    expect(store.catalogue()).toBe(before);
   });
 });
 
 describe('setFocusDepth', () => {
-  it('clamps values through clampDepth', () => {
-    settle(() => store.focusing.setFocusDepth(0));
+  it('clamps values through clampDepth', async () => {
+    await settle(() => store.focusing.setFocusDepth(0));
     expect(store.focusing.focusDepth()).toBe(1);
-    settle(() => store.focusing.setFocusDepth(99));
+    await settle(() => store.focusing.setFocusDepth(99));
     expect(store.focusing.focusDepth()).toBe(50);
-    settle(() => store.focusing.setFocusDepth('x'));
+    await settle(() => store.focusing.setFocusDepth('x'));
     expect(store.focusing.focusDepth()).toBe(1);
   });
 });
@@ -130,36 +131,36 @@ describe('setFocusDepth', () => {
 describe('selection', () => {
   const edge: FormPair = { from: 'a', to: 'b' } as FormPair;
 
-  it('setSelected(non-null) clears selectedEdge', () => {
-    settle(() => store.selection.setSelectedEdge(edge));
-    settle(() => store.selection.setSelected('demographics'));
+  it('setSelected(non-null) clears selectedEdge', async () => {
+    await settle(() => store.selection.setSelectedEdge(edge));
+    await settle(() => store.selection.setSelected('demographics'));
     expect(store.selection.selectedEdge()).toBeNull();
     expect(store.selection.selected()).toBe('demographics');
   });
 
-  it('setSelected(null) does not clear selectedEdge', () => {
-    settle(() => store.selection.setSelectedEdge(edge));
-    settle(() => store.selection.setSelected(null));
+  it('setSelected(null) does not clear selectedEdge', async () => {
+    await settle(() => store.selection.setSelectedEdge(edge));
+    await settle(() => store.selection.setSelected(null));
     expect(store.selection.selectedEdge()).toBe(edge);
   });
 
-  it('setSelectedKeepingEdge leaves selectedEdge alone', () => {
-    settle(() => store.selection.setSelectedEdge(edge));
-    settle(() => store.selection.setSelectedKeepingEdge('demographics'));
+  it('setSelectedKeepingEdge leaves selectedEdge alone', async () => {
+    await settle(() => store.selection.setSelectedEdge(edge));
+    await settle(() => store.selection.setSelectedKeepingEdge('demographics'));
     expect(store.selection.selectedEdge()).toBe(edge);
     expect(store.selection.selected()).toBe('demographics');
   });
 
-  it('pickNode selects the node and clears selectedEdge', () => {
-    settle(() => store.selection.setSelectedEdge(edge));
-    settle(() => store.pickNode('baseline'));
+  it('pickNode selects the node and clears selectedEdge', async () => {
+    await settle(() => store.selection.setSelectedEdge(edge));
+    await settle(() => store.pickNode('baseline'));
     expect(store.selection.selectedEdge()).toBeNull();
     expect(store.selection.selected()).toBe('baseline');
   });
 
-  it('jumpToField moves to field level on the graph tab with the field selected', () => {
-    settle(() => store.selection.setTab('matrix'));
-    settle(() => store.jumpToField('age'));
+  it('jumpToField moves to field level on the graph tab with the field selected', async () => {
+    await settle(() => store.selection.setTab('matrix'));
+    await settle(() => store.jumpToField('age'));
     expect(store.selection.level()).toBe('field');
     expect(store.focusing.focus()).toBe('age');
     expect(store.selection.selected()).toBe('age');
@@ -169,7 +170,7 @@ describe('selection', () => {
 });
 
 describe('derived view state', () => {
-  it('view, opts, dotSrc and mermaidSrc are non-null after load', () => {
+  it('view, opts, dotSrc and mermaidSrc are non-null after load', async () => {
     expect(store.view()).not.toBeNull();
     expect(store.opts()).not.toBeNull();
     expect(store.dotSrc()).toEqual(expect.stringContaining('digraph'));
@@ -179,70 +180,70 @@ describe('derived view state', () => {
   it('view and opts are null before any load; the DOT and Mermaid sources are empty strings', async () => {
     vi.resetModules();
     const fresh = await import('../src/store');
-    expect(fresh.model()).toBeNull();
+    expect(fresh.catalogue()).toBeNull();
     expect(fresh.view()).toBeNull();
     expect(fresh.opts()).toBeNull();
     expect(fresh.dotSrc()).toBe('');
     expect(fresh.mermaidSrc()).toBe('');
   });
 
-  it('starts at form level with a non-empty form view', () => {
+  it('starts at form level with a non-empty form view', async () => {
     const view = store.view();
     expect(view?.level).toBe('form');
     expect(view?.nodes.length).toBeGreaterThan(0);
   });
 
-  it('turning off all dependency types changes the view', () => {
+  it('turning off all dependency types changes the view', async () => {
     const before = store.view();
-    settle(() => store.filters.setTypesOn({ branching: false, calc: false, piping: false, action: false, form: false } as never));
+    await settle(() => store.filters.setTypesOn({ branching: false, calc: false, piping: false, action: false, form: false } as never));
     expect(store.view()).not.toBe(before);
     expect(store.view()?.edges.length ?? 0).toBeLessThanOrEqual(before?.edges.length ?? 0);
   });
 
-  it('switching to field level changes the view level', () => {
-    settle(() => store.selection.setLevel('field'));
+  it('switching to field level changes the view level', async () => {
+    await settle(() => store.selection.setLevel('field'));
     expect(store.view()?.level).toBe('field');
   });
 
-  it('hiding a form removes it from the form view', () => {
+  it('hiding a form removes it from the form view', async () => {
     const formId = store.view()!.nodes[0]!.id;
-    settle(() => store.filters.setFormsOn({ [formId]: false }));
+    await settle(() => store.filters.setFormsOn({ [formId]: false }));
     expect(store.view()?.nodes.some((n) => n.id === formId)).toBe(false);
   });
 
-  it('formLabel returns the form label, or the id for unknown forms', () => {
+  it('formLabel returns the form label, or the id for unknown forms', async () => {
     expect(store.formLabel('demographics')).toBe('Demographics');
     expect(store.formLabel('nope')).toBe('nope');
   });
 });
 
 describe('instanceMode', () => {
-  it('is false by default', () => {
+  it('is false by default', async () => {
     expect(store.instanceMode()).toBe(false);
   });
 
-  it('is true only with instances on, form level and events present', () => {
-    settle(() => store.setInstances(true));
+  it('is true only with instances on, form level and events present', async () => {
+    await settle(() => store.setInstances(true));
     expect(store.instanceMode()).toBe(true);
-    settle(() => store.selection.setLevel('field'));
+    await settle(() => store.selection.setLevel('field'));
     expect(store.instanceMode()).toBe(false);
-    settle(() => store.selection.setLevel('form'));
-    settle(() => store.setInstances(false));
+    await settle(() => store.selection.setLevel('form'));
+    await settle(() => store.setInstances(false));
     expect(store.instanceMode()).toBe(false);
   });
 
-  it('is false with instances on when the project has no events', () => {
+  it('is false with instances on when the project has no events', async () => {
     const noEvents = sampleXml.replace(/<StudyEventDef[\s\S]*?<\/StudyEventDef>/g, '');
-    load(noEvents, 'noev');
-    settle(() => store.setInstances(true));
+    await load(noEvents, 'noev');
+    await settle(() => store.setInstances(true));
     expect(store.instanceMode()).toBe(false);
   });
 });
 
 describe('expansion of back / forward references', () => {
-  it('expandRef adds an explore entry seeded with the node', () => {
+  it('expandRef adds an explore entry seeded with the node', async () => {
     const node = store.view()!.nodes[0]!.id;
-    settle(() => store.expandRef(node, 'up'));
+    await settle(() => store.expandRef(node, 'up'));
     const ex = store.currentExploration();
     expect(ex).not.toBeNull();
     expect(ex!.seeds).toContain(node);
@@ -251,39 +252,39 @@ describe('expansion of back / forward references', () => {
     expect(store.exploreVisible(ex!).has(node)).toBe(true);
   });
 
-  it('collapseRef removes that expansion step', () => {
+  it('collapseRef removes that expansion step', async () => {
     const node = store.view()!.nodes[0]!.id;
-    settle(() => store.expandRef(node, 'up'));
-    settle(() => store.collapseRef(node, 'up'));
+    await settle(() => store.expandRef(node, 'up'));
+    await settle(() => store.collapseRef(node, 'up'));
     expect(store.currentExploration()?.exp ?? []).toHaveLength(0);
   });
 
-  it('collapseRef does nothing when nothing is being explored', () => {
+  it('collapseRef does nothing when nothing is being explored', async () => {
     store.collapseRef('demographics', 'up');
     flush();
     expect(store.explore()).toBeNull();
   });
 
-  it('changing level clears the explore state', () => {
-    settle(() => store.expandRef(store.view()!.nodes[0]!.id, 'down'));
+  it('changing level clears the explore state', async () => {
+    await settle(() => store.expandRef(store.view()!.nodes[0]!.id, 'down'));
     expect(store.explore()).not.toBeNull();
-    settle(() => store.selection.setLevel('field'));
+    await settle(() => store.selection.setLevel('field'));
     expect(store.explore()).toBeNull();
   });
 });
 
 describe('toggleExpandForm', () => {
-  it('toggles a form id in and out of the expanded set', () => {
+  it('toggles a form id in and out of the expanded set', async () => {
     expect(store.expanded().has('demographics')).toBe(false);
-    settle(() => store.toggleExpandForm('demographics'));
+    await settle(() => store.toggleExpandForm('demographics'));
     expect(store.expanded().has('demographics')).toBe(true);
-    settle(() => store.toggleExpandForm('demographics'));
+    await settle(() => store.toggleExpandForm('demographics'));
     expect(store.expanded().has('demographics')).toBe(false);
   });
 });
 
 describe('downloads', () => {
-  it('downloadCsv downloads dependencies as CSV named after the file', () => {
+  it('downloadCsv downloads dependencies as CSV named after the file', async () => {
     store.downloadCsv();
     expect(download).toHaveBeenCalledTimes(1);
     const [name, body, mime] = vi.mocked(download).mock.calls[0]!;
@@ -292,12 +293,12 @@ describe('downloads', () => {
     expect(mime).toBe('text/csv;charset=utf-8');
   });
 
-  it('downloadDot downloads the DOT source with a level suffix', () => {
+  it('downloadDot downloads the DOT source with a level suffix', async () => {
     store.downloadDot();
     expect(download).toHaveBeenCalledWith('sample_forms.dot', store.dotSrc());
   });
 
-  it('downloadMermaid downloads the Mermaid source with a level suffix', () => {
+  it('downloadMermaid downloads the Mermaid source with a level suffix', async () => {
     store.downloadMermaid();
     expect(download).toHaveBeenCalledWith('sample_forms.mmd', store.mermaidSrc());
   });
@@ -309,15 +310,15 @@ describe('browser history', () => {
     const fresh = await import('../src/store');
     const push = vi.spyOn(history, 'pushState');
     const replace = vi.spyOn(history, 'replaceState');
-    fresh.loadText(sampleXml, 'sample');
+    await fresh.loadText(sampleXml, 'sample');
     flush();
     expect(replace).toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
   });
 
-  it('pushes a state when navigation changes after load', () => {
+  it('pushes a state when navigation changes after load', async () => {
     const push = vi.spyOn(history, 'pushState');
-    settle(() => store.selection.setTab('matrix'));
+    await settle(() => store.selection.setTab('matrix'));
     expect(push).toHaveBeenCalled();
     const [state] = push.mock.calls.at(-1)!;
     expect(state).toEqual(expect.objectContaining({ tab: 'matrix' }));
@@ -325,48 +326,48 @@ describe('browser history', () => {
 });
 
 describe('effectiveRenderer', () => {
-  it('uses swimlane for a longitudinal project at every level, with or without instances, else ELK', () => {
-    settle(() => store.presentation.setRenderer('swimlane'));
-    settle(() => store.selection.setLevel('field'));
+  it('uses swimlane for a longitudinal project at every level, with or without instances, else ELK', async () => {
+    await settle(() => store.presentation.setRenderer('swimlane'));
+    await settle(() => store.selection.setLevel('field'));
     expect(store.effectiveRenderer()).toBe('swimlane');
-    settle(() => store.selection.setLevel('form'));
+    await settle(() => store.selection.setLevel('form'));
     expect(store.effectiveRenderer()).toBe('swimlane'); // form instances are off: forms sit in their home event column
-    settle(() => store.setInstances(true));
+    await settle(() => store.setInstances(true));
     expect(store.effectiveRenderer()).toBe('swimlane');
-    settle(() => store.selection.setLevel('event'));
+    await settle(() => store.selection.setLevel('event'));
     expect(store.effectiveRenderer()).toBe('swimlane');
-    settle(() => store.presentation.setRenderer('mermaid'));
+    await settle(() => store.presentation.setRenderer('mermaid'));
     expect(store.effectiveRenderer()).toBe('mermaid');
-    settle(() => store.selection.setLevel('field'));
-    settle(() => store.presentation.setRenderer('elk'));
+    await settle(() => store.selection.setLevel('field'));
+    await settle(() => store.presentation.setRenderer('elk'));
     expect(store.effectiveRenderer()).toBe('elk');
   });
 });
 
 describe('switching renderer', () => {
-  it('to swimlane at Level form with Instances off leaves Instances, the view and the exploration alone', () => {
-    settle(() => store.selection.setLevel('form'));
+  it('to swimlane at Level form with Instances off leaves Instances, the view and the exploration alone', async () => {
+    await settle(() => store.selection.setLevel('form'));
     expect(store.instances()).toBe(false);
     const node = store.view()!.nodes[0]!.id;
-    settle(() => store.expandRef(node, 'up'));
+    await settle(() => store.expandRef(node, 'up'));
     const before = { nodeIds: store.view()!.nodes.map((n) => n.id), exploration: JSON.stringify(store.currentExploration()), explore: JSON.stringify(store.explore()) };
-    settle(() => store.presentation.setRenderer('swimlane'));
+    await settle(() => store.presentation.setRenderer('swimlane'));
     expect(store.effectiveRenderer()).toBe('swimlane');
     expect(store.instances()).toBe(false);
     expect(store.view()!.nodes.map((n) => n.id)).toEqual(before.nodeIds);
     expect(JSON.stringify(store.currentExploration())).toBe(before.exploration);
     expect(JSON.stringify(store.explore())).toBe(before.explore);
-    settle(() => store.presentation.setRenderer('graphviz'));
+    await settle(() => store.presentation.setRenderer('graphviz'));
     expect(store.instances()).toBe(false);
   });
 
-  it('never changes the view, the selection or the exploration, only how the view is drawn', () => {
-    settle(() => { store.selection.setLevel('form'); store.setInstances(true); });
+  it('never changes the view, the selection or the exploration, only how the view is drawn', async () => {
+    await settle(() => { store.selection.setLevel('form'); store.setInstances(true); });
     const nodeIds = store.view()!.nodes.map((n) => n.id);
-    settle(() => store.selection.setSelected(nodeIds[0]!));
+    await settle(() => store.selection.setSelected(nodeIds[0]!));
     const before = { selected: store.selection.selected(), nodes: nodeIds, expanded: [...store.expanded()], instances: store.instances() };
     for (const renderer of ['elk', 'swimlane', 'mermaid', 'graphviz'] as const) {
-      settle(() => store.presentation.setRenderer(renderer));
+      await settle(() => store.presentation.setRenderer(renderer));
       expect(store.selection.selected()).toBe(before.selected);
       expect(store.view()!.nodes.map((n) => n.id)).toEqual(before.nodes);
       expect([...store.expanded()]).toEqual(before.expanded);

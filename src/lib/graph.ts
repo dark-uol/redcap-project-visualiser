@@ -2,8 +2,8 @@
 import { extractEmbeds, extractRefs, extractSmart } from './parser';
 import { groupFormIdOf, instanceFieldIdFor, instanceIdFor } from './selection';
 import type {
-  Analysis, DepType, Edge, EventDef, Field, FocusDir, Form, FormNode, GhostNode, LogicNode, Model, ModelBase,
-  NeighborDir, NodeInfo, ParsedODM, RefToken, TypeMeta, View, ViewEdge, ViewFilter, ViewGroup, ViewNode, ViewOptions,
+  AnalysedModel, Analysis, DepType, Edge, EventDef, Field, FocusDir, Form, FormNode, GhostNode, LogicNode, Model, ModelBase,
+  NeighborDir, NodeFilter, NodeInfo, ParsedODM, RefToken, TypeMeta, View, ViewEdge, ViewFilter, ViewGroup, ViewNode, ViewOptions,
 } from './types';
 
 export type { Model } from './types';
@@ -61,7 +61,7 @@ function annotateRefEdge(edge: Edge | undefined, toks: RefToken[], index: number
   if (smart.length) edge.smart = [...new Set([...(edge.smart || []), ...smart])];
 }
 
-export function buildModel(parsed: ParsedODM): Model {
+export function buildModelBase(parsed: ParsedODM): ModelBase {
   const byVar = new Map<string, Field>();
   parsed.fields.forEach((f) => byVar.set(f.variable, f));
   const ghosts = new Map<string, GhostNode>();
@@ -187,20 +187,29 @@ export function buildModel(parsed: ParsedODM): Model {
 
   const formsById = new Map<string, Form>(parsed.forms.map((x) => [x.id, x]));
   const base: ModelBase = { parsed, byVar, ghosts, formNodes, logicNodes, edges, selfRefs, formsById, smartDeps };
+  return base;
+}
+
+/** The model together with its analysis, computed at once. The app computes the analysis lazily (`analyse`) instead. */
+export function buildModel(parsed: ParsedODM): AnalysedModel {
+  const base = buildModelBase(parsed);
   return { ...base, analysis: analyse(base) };
 }
 
+/** The parts of a model (or of the catalogue) that name its nodes. */
+export type NodeLookup = Pick<ModelBase, 'byVar' | 'ghosts' | 'formNodes' | 'logicNodes'>;
+
 /** The node behind an id, if the model knows it. */
-export function findNode(model: ModelBase, v: string): NodeInfo | undefined {
+export function findNode(model: NodeLookup, v: string): NodeInfo | undefined {
   return model.byVar.get(v) || model.ghosts.get(v) || model.formNodes.get(v) || model.logicNodes.get(v);
 }
 
 /** The node behind an id that the caller knows is in the model. */
-export function nodeInfo(model: ModelBase, v: string): NodeInfo {
+export function nodeInfo(model: NodeLookup, v: string): NodeInfo {
   return findNode(model, v) as NodeInfo;
 }
 
-function analyse(model: ModelBase): Analysis {
+export function analyse(model: ModelBase): Analysis {
   const vars = [...model.byVar.keys()];
   const realVars = model.parsed.fields.map((f) => f.variable);
   const out = new Map<string, Edge[]>(), inn = new Map<string, Edge[]>();
@@ -293,7 +302,7 @@ function analyse(model: ModelBase): Analysis {
 }
 
 /** Model edges that pass the type / missing / cross-event / instance-logic filters. */
-function baseEdges(model: Model, o: ViewFilter): Edge[] {
+function baseEdges(model: Model, o: NodeFilter): Edge[] {
   let edges = model.edges.filter((e) => o.types.has(e.type) && (o.showMissing || !e.missing) && (e.type !== 'logicsrc' || o.level === 'field'));
   if (o.crossOnly) edges = edges.filter((e) => e.events && e.events.length);
   if (o.instOnly) edges = edges.filter((e) => (e.smart || []).some((x) => /-instance$/.test(x)));
@@ -598,7 +607,7 @@ interface InstPair {
  * `pairs(e)` = the (source instance, target instance) pairs one model edge draws. Edges follow the event
  * qualifier ([event][var]) when present, otherwise stay within the same event.
  */
-function instanceCtx(model: Model, o: ViewFilter, formOf: (v: string) => string) {
+function instanceCtx(model: Model, o: Pick<ViewFilter, 'eventSet'>, formOf: (v: string) => string) {
   const allEvents = model.parsed.events || [];
   const events = allEvents.filter((e) => !o.eventSet || o.eventSet.has(e.id));
   const hostsOf = new Map<string, EventDef[]>(); // form -> shown events collecting it
@@ -850,7 +859,7 @@ export const MAX_FOCUS_DEPTH = 50;
 
 /** What a focus names: a field, a form, or an event. A field wins over a form, and a form over an event. */
 export type FocusKind = 'field' | 'form' | 'event';
-export function focusKind(model: Model, focus: string): FocusKind | null {
+export function focusKind(model: Pick<ModelBase, 'byVar' | 'formsById' | 'parsed'>, focus: string): FocusKind | null {
   if (!focus) return null;
   if (model.byVar.has(focus)) return 'field';
   if (model.formsById.has(focus)) return 'form';
@@ -893,7 +902,7 @@ export function focusReach(edges: readonly { from: string; to: string }[], start
 
 
 /** Ids reachable in one step from `id` ('up' = what it depends on, 'down' = what depends on it) at the view's level. */
-export function neighbors(model: Model, o: ViewFilter, id: string, dir: NeighborDir): string[] {
+export function neighbors(model: Model, o: NodeFilter, id: string, dir: NeighborDir): string[] {
   const formOf = (v: string): string => nodeInfo(model, v).form;
   const key = o.level === 'form' ? formOf : (v: string) => v;
   const out = new Set<string>();

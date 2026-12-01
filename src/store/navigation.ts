@@ -5,7 +5,7 @@ import type { State } from './state';
 
 export function createNavigation(state: State) {
   const {
-    model, currentModelSequence,
+    catalogue, currentModelSequence,
   } = state;
   const { focus, setFocus, pair, setPair } = state.focusing;
   const { tab, setTab, level, setLevel, selected, setSelected, setSelectedKeepingEdge, selectedEdge, setSelectedEdge } = state.selection;
@@ -21,7 +21,7 @@ export function createNavigation(state: State) {
   // ================= browser history: back/forward step through tab / level / focus / selection =================
   let lastKey: string | null = null;
   createEffect(
-    (): HistoryState | null => (model() ? { m: currentModelSequence(), ...currentNav() } : null),
+    (): HistoryState | null => (catalogue() ? { m: currentModelSequence(), ...currentNav() } : null),
     (st) => {
       if (!st) return;
       const key = JSON.stringify(st);
@@ -36,7 +36,7 @@ export function createNavigation(state: State) {
   );
   window.addEventListener('popstate', (e: PopStateEvent) => {
     const st = e.state as HistoryState | null;
-    if (!st || !model() || st.m !== currentModelSequence()) return;
+    if (!st || !catalogue() || st.m !== currentModelSequence()) return;
     lastKey = JSON.stringify(st);
     applyNav(st);
   });

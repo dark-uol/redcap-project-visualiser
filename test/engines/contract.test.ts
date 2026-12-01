@@ -56,7 +56,7 @@ describe('engine contract on the sample', () => {
 
   for (const config of CONFIGS) {
     it(`${config.name}: one keyed element per view node, edge and group`, async () => {
-      config.apply();
+      await config.apply();
       const reference = await observeContract(REFERENCE_ENGINE, config.name, null);
       const observed = [...reference.differences];
       for (const engine of DRAWABLE_ENGINES.filter((candidate) => candidate !== REFERENCE_ENGINE)) {

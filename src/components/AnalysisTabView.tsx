@@ -1,15 +1,19 @@
 import type { Element as SolidElement } from 'solid-js';
-import type { Model } from '../lib/types';
+import type { AnalysisSummary } from '../lib/projectService';
 import { Tag } from './Tag';
 
 const FieldLink = (props: { v: string; onJump: (variable: string) => void }) => <button class="fieldlink" onClick={() => props.onJump(props.v)}>{props.v}</button>;
 
-function List<T>(props: { items: T[]; children: (x: T) => SolidElement }) {
+const CALCULATING = 'Calculating…';
+
+function List<T>(props: { items: T[]; pending?: boolean; children: (x: T) => SolidElement }) {
   return (
     <>
-      {props.items.length
-        ? <ul>{props.items.map((x) => <li>{props.children(x)}</li>)}</ul>
-        : <p class="muted">None 🎉</p>}
+      {props.pending
+        ? <p class="muted" role="status">{CALCULATING}</p>
+        : props.items.length
+          ? <ul>{props.items.map((x) => <li>{props.children(x)}</li>)}</ul>
+          : <p class="muted">None 🎉</p>}
     </>
   );
 }
@@ -19,7 +23,8 @@ const goToSection = (id: string): void => {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 
-function Card(props: { n: number; label: string; warn?: number | boolean; target?: string }) {
+/** A summary card; `n` is null while its number is still being calculated. */
+function Card(props: { n: number | null; label: string; warn?: number | boolean; target?: string }) {
   const clickable = !!props.target;
   return (
     <div
@@ -34,41 +39,53 @@ function Card(props: { n: number; label: string; warn?: number | boolean; target
           goToSection(props.target);
         }
       }}
-    ><b>{props.n}</b>{props.label}</div>
+    ><b>{props.n ?? '…'}</b>{props.label}</div>
   );
 }
 
-export type AnalysisTabViewProps = { model: Model; onJumpToField: (variable: string) => void };
+/** Counts known as soon as the project is loaded, so the cards can be drawn before the analysis arrives. */
+export type AnalysisCounts = { fields: number; dependencies: number };
 
-/** Presentational: summary cards and dependency analysis for the loaded model. Field links call `onJumpToField`. */
+export type AnalysisTabViewProps = { counts: AnalysisCounts; summary: AnalysisSummary; onJumpToField: (variable: string) => void };
+
+/**
+ * Presentational: summary cards and dependency analysis for the loaded project. The analysis is calculated lazily: each part of
+ * `summary` is flagged in `summary.pending`, and a pending part shows "Calculating…" (its cards show "…"). Field links call `onJumpToField`.
+ */
 export function AnalysisTabView(props: AnalysisTabViewProps) {
-  const analysis = () => props.model.analysis;
+  const pending = () => props.summary.pending;
+  const structure = (value: number): number | null => (pending().structure ? null : value);
+  const references = (value: number): number | null => (pending().references ? null : value);
   return (
     <div class="an">
       <div class="cards">
-        <Card n={props.model.parsed.fields.length} label="fields" /><Card n={props.model.edges.length} label="dependencies" /><Card n={analysis().maxChain} label="longest logic chain" target="an-chain" />
-        <Card n={analysis().isolated.length} label="isolated fields" /><Card n={analysis().cycles.length} label="circular groups" warn={analysis().cycles.length} target="an-cycles" />
-        <Card n={analysis().missing.length} label="undefined refs" warn={analysis().missing.length} target="an-missing" /><Card n={analysis().forward.length} label="forward branching refs" target="an-forward" />
+        <Card n={props.counts.fields} label="fields" /><Card n={props.counts.dependencies} label="dependencies" /><Card n={structure(props.summary.maxChain)} label="longest logic chain" target="an-chain" />
+        <Card n={structure(props.summary.isolated.length)} label="isolated fields" /><Card n={structure(props.summary.cycles.length)} label="circular groups" warn={props.summary.cycles.length} target="an-cycles" />
+        <Card n={references(props.summary.missing.length)} label="undefined refs" warn={props.summary.missing.length} target="an-missing" /><Card n={references(props.summary.forward.length)} label="forward branching refs" target="an-forward" />
       </div>
       <h3 id="an-cycles">Circular dependencies <span class="muted small">(branching / calc / action-tag logic)</span></h3>
-      <List items={analysis().cycles}>{(c) => c.map((v, i) => <span>{i ? ' ⇄ ' : ''}<FieldLink v={v} onJump={props.onJumpToField} /></span>)}</List>
+      <List items={props.summary.cycles} pending={pending().structure}>{(c) => c.map((v, i) => <span>{i ? ' ⇄ ' : ''}<FieldLink v={v} onJump={props.onJumpToField} /></span>)}</List>
       <h3 id="an-missing">References to undefined fields</h3>
-      <List items={analysis().missing}>{(e) => e.type === 'embedding'
+      <List items={props.summary.missing} pending={pending().references}>{(e) => e.type === 'embedding'
         ? <span><FieldLink v={e.from} onJump={props.onJumpToField} /> embeds undefined field <code>{'{' + e.to + '}'}</code></span>
         : <span><FieldLink v={e.to} onJump={props.onJumpToField} /> → <code>[{e.from}]</code> in <Tag type={e.type} /></span>}</List>
       <h3 id="an-forward">Branching on a field that appears later in the project</h3>
-      <List items={analysis().forward}>{(e) => <span><FieldLink v={e.to} onJump={props.onJumpToField} /> is shown depending on <FieldLink v={e.from} onJump={props.onJumpToField} />, which is asked later</span>}</List>
+      <List items={props.summary.forward} pending={pending().references}>{(e) => <span><FieldLink v={e.to} onJump={props.onJumpToField} /> is shown depending on <FieldLink v={e.from} onJump={props.onJumpToField} />, which is asked later</span>}</List>
       <h3 id="an-chain">Longest logic chain <span class="muted small">(branching / calc / action-tag logic, first dependency to last dependant)</span></h3>
-      {analysis().longestChain.length
-        ? <ol class="chain">{analysis().longestChain.map((step) => <li>{step.map((v, i) => <span>{i ? ' ⇄ ' : ''}<FieldLink v={v} onJump={props.onJumpToField} /></span>)}</li>)}</ol>
-        : <p class="muted">No chains: no field depends on another.</p>}
+      {pending().structure
+        ? <p class="muted" role="status">{CALCULATING}</p>
+        : props.summary.longestChain.length
+          ? <ol class="chain">{props.summary.longestChain.map((step) => <li>{step.map((v, i) => <span>{i ? ' ⇄ ' : ''}<FieldLink v={v} onJump={props.onJumpToField} /></span>)}</li>)}</ol>
+          : <p class="muted">No chains: no field depends on another.</p>}
       <h3>Most influential fields (most dependants)</h3>
-      <List items={analysis().hubs}>{([v, n]) => <span><FieldLink v={v} onJump={props.onJumpToField} /> — {n}</span>}</List>
+      <List items={props.summary.hubs} pending={pending().structure}>{([v, n]) => <span><FieldLink v={v} onJump={props.onJumpToField} /> — {n}</span>}</List>
       <h3>Most dependent fields (most inputs)</h3>
-      <List items={analysis().heavy}>{([v, n]) => <span><FieldLink v={v} onJump={props.onJumpToField} /> — {n}</span>}</List>
+      <List items={props.summary.heavy} pending={pending().structure}>{([v, n]) => <span><FieldLink v={v} onJump={props.onJumpToField} /> — {n}</span>}</List>
       <h3>Cross-form dependencies</h3>
-      <p>{analysis().crossForm.length} of {props.model.edges.length} dependencies link different forms. Use the “Forms” level to see them aggregated.</p>
-      {props.model.selfRefs.length ? <div><h3>Self-references ignored</h3><List items={props.model.selfRefs}>{(r) => <span><FieldLink v={r.field} onJump={props.onJumpToField} /> ({r.type})</span>}</List></div> : ''}
+      {pending().references
+        ? <p class="muted" role="status">{CALCULATING}</p>
+        : <p>{props.summary.crossFormCount} of {props.counts.dependencies} dependencies link different forms. Use the “Forms” level to see them aggregated.</p>}
+      {props.summary.selfRefs.length ? <div><h3>Self-references ignored</h3><List items={props.summary.selfRefs}>{(r) => <span><FieldLink v={r.field} onJump={props.onJumpToField} /> ({r.type})</span>}</List></div> : ''}
     </div>
   );
 }

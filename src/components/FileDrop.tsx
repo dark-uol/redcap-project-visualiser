@@ -1,6 +1,6 @@
 /* Empty-state drop zone; also wires page-wide drag & drop of an XML file. */
 import { onSettled } from 'solid-js';
-import { dragOver, setDragOver, readFile } from '../store';
+import { dragOver, setDragOver, readFile, loading } from '../store';
 import { FileDropView } from './FileDropView';
 
 /** Page-wide drag & drop listeners (mounted once, from App). */
@@ -26,5 +26,5 @@ export function useFileDrop(): void {
 }
 
 export default function FileDrop() {
-  return <FileDropView over={dragOver()} />;
+  return <FileDropView over={dragOver()} loading={loading()} />;
 }

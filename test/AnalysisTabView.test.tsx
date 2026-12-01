@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import sampleXml from '../public/sample/sample.xml?raw';
 import { AnalysisTabView } from '../src/components/AnalysisTabView';
-import { buildModel } from '../src/lib/graph';
+import { analyse, buildModelBase } from '../src/lib/graph';
 import { parseODM } from '../src/lib/parser';
-import type { Model } from '../src/lib/types';
+import { pendingAnalysis, summariseAnalysis } from '../src/lib/projectService';
+import type { AnalysisSummary } from '../src/lib/projectService';
 import { renderComponent } from './renderComponent';
 
-const sampleModel: Model = buildModel(parseODM(sampleXml));
+const sampleModel = buildModelBase(parseODM(sampleXml));
+const sampleCounts = { fields: sampleModel.parsed.fields.length, dependencies: sampleModel.edges.length };
+const sampleSummary: AnalysisSummary = summariseAnalysis(sampleModel, analyse(sampleModel));
 
 /** Finds the summary card whose text label (the node after the count) matches. */
 function cardFor(container: HTMLElement, label: string): HTMLElement {
@@ -15,22 +18,21 @@ function cardFor(container: HTMLElement, label: string): HTMLElement {
   return card;
 }
 
-function renderView(model: Model, onJumpToField = vi.fn()) {
-  const container = renderComponent(() => <AnalysisTabView model={model} onJumpToField={onJumpToField} />);
+function renderView(summary: AnalysisSummary, onJumpToField = vi.fn()) {
+  const container = renderComponent(() => <AnalysisTabView counts={sampleCounts} summary={summary} onJumpToField={onJumpToField} />);
   return { container, onJumpToField };
 }
 
 describe('AnalysisTabView', () => {
-  it('shows summary cards with the counts from the model', () => {
-    const { container } = renderView(sampleModel);
+  it('shows summary cards with the counts and the analysis', () => {
+    const { container } = renderView(sampleSummary);
     expect(cardFor(container, 'fields').querySelector('b')!.textContent).toBe(String(sampleModel.parsed.fields.length));
-    expect(cardFor(container, 'dependencies').querySelector('b')!.textContent).toBe(String(sampleModel.edges.length));
-    expect(cardFor(container, 'isolated fields').querySelector('b')!.textContent).toBe(String(sampleModel.analysis.isolated.length));
+    expect(cardFor(container, 'dependencies').querySelector('b')!.textContent).toBe(String(sampleCounts.dependencies));
+    expect(cardFor(container, 'isolated fields').querySelector('b')!.textContent).toBe(String(sampleSummary.isolated.length));
   });
 
   it('marks the circular-groups card as a warning and lists its cycles as field links', () => {
-    const model: Model = { ...sampleModel, analysis: { ...sampleModel.analysis, cycles: [['alpha', 'beta']] } };
-    const { container } = renderView(model);
+    const { container } = renderView({ ...sampleSummary, cycles: [['alpha', 'beta']] });
     expect(cardFor(container, 'circular groups').classList).toContain('warn');
     expect(cardFor(container, 'circular groups').querySelector('b')!.textContent).toBe('1');
     const links = Array.from(container.querySelectorAll('#an-cycles + ul .fieldlink')).map((b) => b.textContent);
@@ -38,8 +40,7 @@ describe('AnalysisTabView', () => {
   });
 
   it('calls onJumpToField with the variable when a field link is clicked', async () => {
-    const model: Model = { ...sampleModel, analysis: { ...sampleModel.analysis, cycles: [['alpha', 'beta']] } };
-    const { container, onJumpToField } = renderView(model);
+    const { container, onJumpToField } = renderView({ ...sampleSummary, cycles: [['alpha', 'beta']] });
     const betaLink = Array.from(container.querySelectorAll<HTMLButtonElement>('.fieldlink')).find((b) => b.textContent === 'beta')!;
     betaLink.click();
     await Promise.resolve();
@@ -48,11 +49,7 @@ describe('AnalysisTabView', () => {
   });
 
   it('shows "None" in every list section when the analysis is empty', () => {
-    const empty: Model = {
-      ...sampleModel,
-      selfRefs: [],
-      analysis: { ...sampleModel.analysis, cycles: [], missing: [], forward: [], hubs: [], heavy: [] },
-    };
+    const empty: AnalysisSummary = { ...sampleSummary, selfRefs: [], cycles: [], missing: [], forward: [], hubs: [], heavy: [] };
     const { container } = renderView(empty);
     expect(container.querySelectorAll('.muted').length).toBeGreaterThanOrEqual(5);
     expect(Array.from(container.querySelectorAll('p.muted')).every((p) => p.textContent === 'None 🎉')).toBe(true);
@@ -64,7 +61,7 @@ describe('AnalysisTabView', () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     try {
-      const { container } = renderView(sampleModel);
+      const { container } = renderView(sampleSummary);
       const card = cardFor(container, 'circular groups');
       expect(card.getAttribute('role')).toBe('button');
       card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -76,15 +73,14 @@ describe('AnalysisTabView', () => {
   });
 
   it('lists the longest chain as one step per item, matching the card count', () => {
-    const { container } = renderView(sampleModel);
+    const { container } = renderView(sampleSummary);
     const steps = container.querySelectorAll('#an-chain + ol li');
-    expect(steps.length).toBe(sampleModel.analysis.maxChain + 1);
-    expect(sampleModel.analysis.longestChain.length).toBe(sampleModel.analysis.maxChain + 1);
+    expect(steps.length).toBe(sampleSummary.maxChain + 1);
+    expect(sampleSummary.longestChain.length).toBe(sampleSummary.maxChain + 1);
   });
 
   it('shows a circular group within the chain as one step and jumps on click', () => {
-    const model: Model = { ...sampleModel, analysis: { ...sampleModel.analysis, maxChain: 1, longestChain: [['a'], ['b', 'c']] } };
-    const { container, onJumpToField } = renderView(model);
+    const { container, onJumpToField } = renderView({ ...sampleSummary, maxChain: 1, longestChain: [['a'], ['b', 'c']] });
     const steps = Array.from(container.querySelectorAll('#an-chain + ol li')).map((item) => item.textContent);
     expect(steps).toEqual(['a', 'b ⇄ c']);
     container.querySelectorAll<HTMLElement>('#an-chain + ol .fieldlink')[2].click();
@@ -92,8 +88,26 @@ describe('AnalysisTabView', () => {
   });
 
   it('says so when there is no chain', () => {
-    const model: Model = { ...sampleModel, analysis: { ...sampleModel.analysis, maxChain: 0, longestChain: [] } };
-    const { container } = renderView(model);
+    const { container } = renderView({ ...sampleSummary, maxChain: 0, longestChain: [] });
     expect(container.querySelector('#an-chain + p')?.textContent).toContain('No chains');
+  });
+
+  it('while the analysis is pending: counts show, analysis cards show a placeholder, every section says Calculating', () => {
+    const { container } = renderView(pendingAnalysis());
+    expect(cardFor(container, 'fields').querySelector('b')!.textContent).toBe(String(sampleCounts.fields));
+    expect(cardFor(container, 'dependencies').querySelector('b')!.textContent).toBe(String(sampleCounts.dependencies));
+    ['longest logic chain', 'isolated fields', 'circular groups', 'undefined refs', 'forward branching refs'].forEach((label) => {
+      expect(cardFor(container, label).querySelector('b')!.textContent).toBe('…');
+    });
+    expect(container.querySelectorAll('[role="status"]').length).toBeGreaterThanOrEqual(6);
+    expect(container.textContent).not.toContain('None 🎉');
+    expect(container.textContent).not.toContain('No chains');
+  });
+
+  it('shows a part as soon as that part is no longer pending', () => {
+    const summary: AnalysisSummary = { ...sampleSummary, pending: { degrees: true, structure: false, references: true } };
+    const { container } = renderView(summary);
+    expect(cardFor(container, 'isolated fields').querySelector('b')!.textContent).toBe(String(sampleSummary.isolated.length));
+    expect(cardFor(container, 'undefined refs').querySelector('b')!.textContent).toBe('…');
   });
 });

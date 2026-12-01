@@ -12,4 +12,9 @@ describe('FileDropView', () => {
     expect(renderComponent(() => <FileDropView over={false} />).querySelector('.drop')!.classList).not.toContain('over');
     expect(renderComponent(() => <FileDropView over={true} />).querySelector('.drop')!.classList).toContain('over');
   });
+
+  it('shows a loading note only while a project is loading', () => {
+    expect(renderComponent(() => <FileDropView over={false} />).textContent).not.toContain('Loading');
+    expect(renderComponent(() => <FileDropView over={false} loading />).textContent).toContain('Loading…');
+  });
 });

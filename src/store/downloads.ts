@@ -6,7 +6,7 @@ import { download } from '../lib/download';
 import { toCsv } from '../lib/exporters';
 
 export function createDownloads(state: State, derived: Derived) {
-  const { fileBase, svgEl, model } = state;
+  const { fileBase, svgEl, tsModel } = state;
   const { level } = state.selection;
   const { instanceMode, mermaidSrc, dotSrc, opts } = derived;
 
@@ -14,7 +14,7 @@ export function createDownloads(state: State, derived: Derived) {
   const downloadMermaid = (): void => download(fileBase() + suffix() + '.mmd', mermaidSrc());
   const downloadDot = (): void => download(fileBase() + suffix() + '.dot', dotSrc());
   const downloadCsv = (): void => {
-    const loadedModel = need(model());
+    const loadedModel = need(tsModel());
     const types = need(opts()).types;
     download(fileBase() + '_dependencies.csv', toCsv(loadedModel, loadedModel.edges.filter((e) => types.has(e.type))), 'text/csv;charset=utf-8');
   };

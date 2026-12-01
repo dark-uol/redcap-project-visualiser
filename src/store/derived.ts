@@ -1,18 +1,17 @@
 /* Memos derived from the state: the filtered view, presentation options, graph sources and status messages. */
 import { createMemo, createSignal } from 'solid-js';
-import { MAX_AUTO_EDGES, TYPE_KEYS, need } from './common';
+import { MAX_AUTO_EDGES, TYPE_KEYS } from './common';
 import type { State } from './state';
-import { buildView } from '../lib/graph';
 import { toMermaid, toDot } from '../lib/exporters';
 import { activeEventIds, enabledFormIds } from '../lib/filterSelection';
 import { evaluateVisibility } from '../lib/whatIf';
 import type { VisibilityInfo, WhatIfContext } from '../lib/whatIf';
 import type { PythonVisibilityEngine } from '../lib/pythonEngine';
-import type { Model, Renderer, Explore, ExploreFilter, View, ViewFilter, ViewOptions, ViewPresentation } from '../lib/types';
+import type { Model, Renderer, Explore, ExploreFilter, NodeFilter, View, ViewFilter, ViewOptions, ViewPresentation, ViewRequest } from '../lib/types';
 
 export function createDerived(state: State) {
   const {
-    model, instances, expanded, expandedEvents, explore, forcedFor,
+    catalogue, tsModel, resolvedView, instances, expanded, expandedEvents, explore, forcedFor,
   } = state;
   const { level } = state.selection;
   const { focus, focusDir, focusDepth, pair } = state.focusing;
@@ -20,8 +19,8 @@ export function createDerived(state: State) {
   const { formsOn, eventsOn, typesOn, crossOnly, instanceOnly, hideIso, hideIsoNodes, showMissing } = state.filters;
 
   const formIds = createMemo<string[]>(() => {
-    const loadedModel = model();
-    return loadedModel ? loadedModel.parsed.forms.map((f) => f.id) : [];
+    const loaded = catalogue();
+    return loaded ? loaded.parsed.forms.map((f) => f.id) : [];
   });
   /**
    * The renderer actually used. Swimlane needs a longitudinal project: it shows events, form instances, or forms and fields
@@ -29,13 +28,13 @@ export function createDerived(state: State) {
    * changes the view itself, only how it is laid out.
    */
   const effectiveRenderer = (): Renderer => {
-    const loadedModel = model();
-    const swimlaneApplies = !!loadedModel && (loadedModel.parsed.events || []).length > 0;
+    const loaded = catalogue();
+    const swimlaneApplies = !!loaded && (loaded.parsed.events || []).length > 0;
     return renderer() === 'swimlane' && !swimlaneApplies ? 'elk' : renderer();
   };
   const instanceMode = (): boolean => {
-    const loadedModel = model();
-    return instances() && level() === 'form' && !!loadedModel && (loadedModel.parsed.events || []).length > 0;
+    const loaded = catalogue();
+    return instances() && level() === 'form' && !!loaded && (loaded.parsed.events || []).length > 0;
   };
   const exploreVisible = (exploration: Pick<Explore, 'seeds' | 'exp'>): Set<string> =>
     new Set([...exploration.seeds, ...exploration.exp.flatMap((x) => x.added)]);
@@ -44,10 +43,10 @@ export function createDerived(state: State) {
     return e && e.level === level() && !!e.inst === instanceMode() ? e : null;
   };
   const filter = createMemo<ViewFilter | null>(() => {
-    const loadedModel = model();
-    if (!loadedModel) return null;
+    const loaded = catalogue();
+    if (!loaded) return null;
     // event/arm filter narrows the form set: only forms collected in at least one selected event stay
-    const events = loadedModel.parsed.events || [];
+    const events = loaded.parsed.events || [];
     const activeEvents = activeEventIds(events, eventsOn());
     const on = enabledFormIds(formIds(), formsOn(), events, activeEvents);
     const typesEnabled = typesOn();
@@ -75,7 +74,7 @@ export function createDerived(state: State) {
     };
   });
   const presentationOptions = createMemo<ViewPresentation | null>(() => {
-    if (!model()) return null;
+    if (!catalogue()) return null;
     return {
       dir: dir(),
       labelMode: labelMode(),
@@ -89,21 +88,36 @@ export function createDerived(state: State) {
     const f = filter(), p = presentationOptions();
     return f && p ? { ...f, ...p } : null;
   });
-  const view = createMemo<View | null>(() => {
-    const loadedModel = model();
-    if (!loadedModel) return null;
-    const o = need(opts());
-    return o.formsNone ? { level: o.level, nodes: [], edges: [], groups: [] } : buildView(loadedModel, o);
+  /** Identifies the part of the filter that node() and link() answers depend on, so a reply is reused until one of those parts changes. */
+  const nodeFilterKey = createMemo<string>(() => {
+    const f = filter();
+    if (!f) return '';
+    const parts: (keyof NodeFilter)[] = ['level', 'instances', 'showMissing', 'crossOnly', 'instOnly'];
+    return JSON.stringify([...parts.map((part) => f[part]), [...f.types].sort(), f.eventSet ? [...f.eventSet].sort() : null]);
   });
+  /** What the service builds the view from: the filter and the grouping. Presentation that only the exporters read (direction, labels) is not part of it. */
+  const viewRequest = createMemo<ViewRequest | null>(() => {
+    const f = filter();
+    return f ? { ...f, group: groupBy() !== 'none' && level() === 'field', groupBy: groupBy() } : null;
+  });
+  /** The view the service last answered (for this project), possibly for an older request while a newer one is in flight. */
+  const view = (): View | null => resolvedView()?.view ?? null;
+  /** The view for the request now in force, or null while it is still being built: the graph is only drawn from this one. */
+  const currentView = createMemo<View | null>(() => {
+    const resolved = resolvedView();
+    return resolved && resolved.request === viewRequest() ? resolved.view : null;
+  });
+  /** `opts` once the view for them has arrived. */
+  const currentOptions = createMemo<ViewOptions | null>(() => (currentView() ? opts() : null));
   // lazy: only built when read (the renderer in use, or a download), and only once per view
   const lazySrc = (fn: (v: View, o: ViewOptions) => string) => {
     let lastView: View | null = null, lastOptions: ViewOptions | null = null, cachedSource = '';
     return (): string => {
-      const currentView = view(), currentOptions = opts();
-      if (currentView !== lastView || currentOptions !== lastOptions) {
-        lastView = currentView;
-        lastOptions = currentOptions;
-        cachedSource = currentView && currentOptions ? fn(currentView, currentOptions) : '';
+      const readView = currentView(), readOptions = currentOptions();
+      if (readView !== lastView || readOptions !== lastOptions) {
+        lastView = readView;
+        lastOptions = readOptions;
+        cachedSource = readView && readOptions ? fn(readView, readOptions) : '';
       }
       return cachedSource;
     };
@@ -111,9 +125,9 @@ export function createDerived(state: State) {
   const mermaidSrc = lazySrc(toMermaid);
   const dotSrc = lazySrc(toDot);
   // string memo: downstream only re-runs when the text sent to the renderer actually changes
-  const graphSrc = createMemo<string | null>(() => (view() ? (effectiveRenderer() === 'graphviz' ? dotSrc() : effectiveRenderer() === 'mermaid' ? mermaidSrc() : '') : null));
+  const graphSrc = createMemo<string | null>(() => (currentView() ? (effectiveRenderer() === 'graphviz' ? dotSrc() : effectiveRenderer() === 'mermaid' ? mermaidSrc() : '') : null));
   const graphStatus = createMemo<string>(() => {
-    const v = view();
+    const v = currentView();
     if (!v) return '';
     if (!v.nodes.length) return 'Nothing to show with the current filters.';
     if (v.level === 'event' && !v.edges.length) return 'No cross-event references ([event][field]) with the current filters.';
@@ -121,11 +135,11 @@ export function createDerived(state: State) {
     if (v.level === 'form' && !v.edges.length) return 'No cross-form dependencies with the current filters.';
     return '';
   });
-  const tooBig = createMemo<boolean>(() => !!view() && (view()?.edges.length ?? 0) > MAX_AUTO_EDGES && forcedFor() !== dotSrc());
+  const tooBig = createMemo<boolean>(() => (currentView()?.edges.length ?? 0) > MAX_AUTO_EDGES && forcedFor() !== dotSrc());
   // Results per event for the current model, values, mode and engine; a fresh cache whenever any of them changes
   interface VisibilityCache { results: Map<string, Map<string, VisibilityInfo>>; requested: Set<string> }
   const visibilityCache = createMemo<VisibilityCache>(() => {
-    model(); state.whatIf.values(); state.whatIf.mode(); state.whatIf.engine(); state.whatIf.derive();
+    tsModel(); state.whatIf.values(); state.whatIf.mode(); state.whatIf.engine(); state.whatIf.derive();
     return { results: new Map(), requested: new Set() };
   });
   // The Python engine for the loaded model, created on first use. Python loads asynchronously, so its results arrive later
@@ -163,7 +177,7 @@ export function createDerived(state: State) {
    * With the Python engine selected the answer is null until Python has loaded and evaluated it.
    */
   const visibilityIn = (event: string | null, evenWithoutValues = false): Map<string, VisibilityInfo> | null => {
-    const loadedModel = model();
+    const loadedModel = tsModel();
     if (!loadedModel || (state.whatIf.valueCount() === 0 && !evenWithoutValues)) return null;
     const cache = visibilityCache();
     const key = event ?? '';
@@ -183,12 +197,12 @@ export function createDerived(state: State) {
   };
   const visibility = createMemo<Map<string, VisibilityInfo> | null>(() => visibilityIn(state.whatIf.event()));
   const formLabel = (id: string): string => {
-    const f = model()?.formsById.get(id);
+    const f = catalogue()?.formsById.get(id);
     return f ? f.label : id;
   };
 
   return {
-    formIds, effectiveRenderer, instanceMode, exploreVisible, currentExploration, filter, presentationOptions, opts, view,
+    formIds, effectiveRenderer, instanceMode, exploreVisible, currentExploration, filter, presentationOptions, opts, nodeFilterKey, viewRequest, view, currentView, currentOptions,
     mermaidSrc, dotSrc, graphSrc, graphStatus, tooBig, formLabel, visibility, visibilityIn,
   };
 }

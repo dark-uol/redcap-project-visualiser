@@ -1,5 +1,5 @@
 /** Focus controls shared by the sidebar and the detail panel: direction, depth, and a note when depth hides part of the chain. */
-import { focusing, view, clampDepth, setExplore, model, selection } from '../store';
+import { focusing, view, clampDepth, setExplore, catalogue, selection } from '../store';
 import { MAX_FOCUS_DEPTH, focusKind } from '../lib/graph';
 import type { FocusDir } from '../lib/types';
 import { DepthControlsView, FocusControlsView, TraceControlView } from './FocusControlsView';
@@ -19,7 +19,11 @@ export function DepthControls() {
     setFocusDepth(MAX_FOCUS_DEPTH);
   };
   const hiddenCount = (): number => view()?.focusHidden ?? 0;
-  const noun = (): 'field' | 'event' => (selection.level() === 'event' && model() && focusKind(model() as NonNullable<ReturnType<typeof model>>, focus()) === 'event' ? 'event' : 'field');
+  const isEventFocus = (): boolean => {
+    const loaded = catalogue();
+    return !!loaded && focusKind(loaded, focus()) === 'event';
+  };
+  const noun = (): 'field' | 'event' => (selection.level() === 'event' && isEventFocus() ? 'event' : 'field');
   return (
     <DepthControlsView
       depth={focusDepth()}

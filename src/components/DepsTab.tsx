@@ -2,18 +2,18 @@ import { createMemo } from 'solid-js';
 import { nodeInfo } from '../lib/graph';
 import { filterEdges } from '../lib/tableFilters';
 import type { Edge } from '../lib/types';
-import { need, model, opts, depQ, setDepQ, formLabel } from '../store';
+import { need, tsModel, opts, depQ, setDepQ, formLabel } from '../store';
 import { DepsTabView, MAX_DISPLAYED_ROWS, type DependencyRow } from './DepsTabView';
 
 export default function DepsTab() {
-  const matching = createMemo(() => filterEdges(need(model()), need(opts()), depQ()));
+  const matching = createMemo(() => filterEdges(need(tsModel()), need(opts()), depQ()));
   // A row is built once per edge and model, so the displayed rows keep their identity (and their <tr>) while the filter changes.
-  const rowCache = createMemo(() => { need(model()); return new Map<Edge, DependencyRow>(); });
+  const rowCache = createMemo(() => { need(tsModel()); return new Map<Edge, DependencyRow>(); });
   const rowFor = (e: Edge): DependencyRow => {
     const cache = rowCache();
     let row = cache.get(e);
     if (!row) {
-      const m = need(model());
+      const m = need(tsModel());
       row = {
         from: e.from,
         fromFormLabel: formLabel(nodeInfo(m, e.from).form),

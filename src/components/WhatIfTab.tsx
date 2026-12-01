@@ -6,7 +6,7 @@ import type { MissingInput, Visibility, VisibilityInfo } from '../lib/whatIf';
 import type { Field, Model, WhatIfEngine } from '../lib/types';
 import { computeVisibilityLogic, chooserMatches, derivationOf, displayRows, nextExploredRow, rowKeyOf, setValueText, smartVariableNames } from '../lib/whatIfRows';
 import type { ChooserMatch, TableRow } from '../lib/whatIfRows';
-import { need, model, selection, whatIf, visibilityIn, formLabel } from '../store';
+import { need, tsModel, selection, whatIf, visibilityIn, formLabel } from '../store';
 import { IgnoredValueHintView } from './whatIfViews';
 import { LogicText, SmartValueInput, StateBadge, ValueInput, editField, eventLabel, missingText } from './whatIfParts';
 import { CalculationTableView, FieldEditorView, ValuesTableView, VisibilityTableView } from './WhatIfTabViews';
@@ -16,13 +16,13 @@ const FORM_PREFIX = 'form:';
 const CALCULATIONS_TITLE = 'Calculations';
 const MAX_MATCHES = 20;
 
-const loadedEvents = () => need(model()).parsed.events || [];
-const fieldFor = (variable: string | null): Field | undefined => (variable === null ? undefined : need(model()).byVar.get(variable));
+const loadedEvents = () => need(tsModel()).parsed.events || [];
+const fieldFor = (variable: string | null): Field | undefined => (variable === null ? undefined : need(tsModel()).byVar.get(variable));
 
 /** The logic depends only on the model, so it is worked out once per row and event and reused while values change. */
 const visibilityLogicCache = new WeakMap<Model, Map<string, { main: string[]; note: string }>>();
 function visibilityLogic(id: string, event: string | null): { main: string[]; note: string } {
-  const loadedModel = need(model());
+  const loadedModel = need(tsModel());
   let cache = visibilityLogicCache.get(loadedModel);
   if (!cache) visibilityLogicCache.set(loadedModel, cache = new Map());
   const key = id + '|' + (event ?? '');
@@ -43,13 +43,13 @@ function ValuesTable() {
   const [query, setQuery] = createSignal('');
   const [listOpen, setListOpen] = createSignal(true);
   // smart variables the project's logic uses (the derived ones follow from the event and are not offered)
-  const smartNames = createMemo(() => smartVariableNames(need(model())));
-  const matches = createMemo<ChooserMatch[]>(() => chooserMatches(need(model()), query(), smartNames(), formLabel, MAX_MATCHES));
+  const smartNames = createMemo(() => smartVariableNames(need(tsModel())));
+  const matches = createMemo<ChooserMatch[]>(() => chooserMatches(need(tsModel()), query(), smartNames(), formLabel, MAX_MATCHES));
   const choose = function choose(match: ChooserMatch): void {
     if (match.smart) {
       whatIf.addRow(match.variable, null);
     } else {
-      const event = eventForField(need(model()), match.variable, whatIf.event());
+      const event = eventForField(need(tsModel()), match.variable, whatIf.event());
       whatIf.addRow(match.variable, event);
       editField(match.variable, event);
     }
@@ -99,7 +99,7 @@ function ValuesTable() {
   const rows = (): ValuesRow[] => displayRowsOf().map((row): ValuesRow => {
     const field = fieldFor(row.variable);
     const isSmart = isSmartKey(row.variable);
-    const eventIds = isSmart ? loadedEvents().map((event) => event.id) : eventsForField(need(model()), row.variable);
+    const eventIds = isSmart ? loadedEvents().map((event) => event.id) : eventsForField(need(tsModel()), row.variable);
     return {
       key: rowKeyOf(row),
       variable: row.variable,
@@ -181,14 +181,14 @@ interface AffectedRow {
 const rowKey = (row: AffectedRow): string => row.id + '|' + (row.event ?? '');
 /** The form a row belongs to: a field's own form, a form node's form; undefined for an id this project does not define. */
 const formOf = (id: string): string | undefined => {
-  const loadedModel = need(model());
+  const loadedModel = need(tsModel());
   return loadedModel.byVar.get(id)?.form ?? loadedModel.formNodes.get(id)?.form;
 };
 const isDefined = (id: string): boolean => formOf(id) !== undefined;
 
 /** Rows for the given ids in the order given, each id expanded over the events it is judged in. Repeated ids are listed once. */
 function rowsFor(ids: string[]): AffectedRow[] {
-  const loadedModel = need(model());
+  const loadedModel = need(tsModel());
   const seen = new Set<string>();
   return ids
     .filter((id) => !seen.has(id) && !!seen.add(id))
@@ -266,7 +266,7 @@ function VisibilityTable(props: { title: string; emptyText: string; rows: Affect
 /** Forward: what this field's value affects, one row per dependent and event, in project order. */
 function AffectedTable(props: { field: Field }) {
   const rows = createMemo<AffectedRow[]>(() => {
-    const loadedModel = need(model());
+    const loadedModel = need(tsModel());
     const order = new Map<string, number>([...loadedModel.byVar.keys(), ...loadedModel.formNodes.keys()].map((id, index) => [id, index]));
     // with Calculate on, a field that depends on this one through a chain of calculations and defaults counts as affected
     const ids = [...dependentsOf(loadedModel, props.field.variable, whatIf.derive())].sort((left, right) => (order.get(left) ?? 0) - (order.get(right) ?? 0));
@@ -278,7 +278,7 @@ function AffectedTable(props: { field: Field }) {
 /** Backwards: the field itself, its form's display logic, then every variable that can decide whether it is shown, nearest first. */
 function ShownWhenTable(props: { field: Field }) {
   const rows = createMemo<AffectedRow[]>(() => {
-    const loadedModel = need(model());
+    const loadedModel = need(tsModel());
     const formNode = 'form:' + props.field.form;
     const ids = [
       props.field.variable,
@@ -305,7 +305,7 @@ function ShownWhenTable(props: { field: Field }) {
  */
 function CalculationsTable(props: { field: Field }) {
   const rows = createMemo((): CalculationRow[] => {
-    const loadedModel = need(model());
+    const loadedModel = need(tsModel());
     const needsText = (info: VisibilityInfo | undefined): string =>
       info && info.missing.length ? 'needs: ' + info.missing.map((input) => missingText(input, whatIf.event())).join(', ') : '';
     return calculationChainOf(loadedModel, props.field.variable).flatMap((id) => {

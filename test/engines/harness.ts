@@ -2,8 +2,8 @@
    jsdom through the same renderEngine the app uses, and reads the result back with the app's own svgDom readers.
    Mermaid cannot render in jsdom (no getBBox), so it is not drawable here. */
 import sampleRaw from '../../public/sample/sample.xml?raw';
-import { flush } from 'solid-js';
 import * as store from '../../src/store';
+import { untilSettled } from '../storeHelpers';
 import { renderEngine } from '../../src/lib/renderers';
 import { clusterIndex, edgeKey, EDGE_SEL, nodeKey } from '../../src/components/svgDom';
 import { resolveClick } from '../../src/components/hitTest';
@@ -29,17 +29,17 @@ export async function drawWithEngine(engine: DrawableEngine, input: DrawInput): 
 /** One level of the matrix the parity tests walk, applied by driving the real store setters. */
 export interface EngineConfig {
   name: string;
-  apply: () => void;
+  apply: () => Promise<void>;
 }
 
-const settle = (write: () => void): void => { write(); flush(); };
+const settle = async (write: () => void): Promise<void> => { write(); await untilSettled(store); };
 
-/** Reload the sample with default state, then apply `changes`. */
-const configure = (changes: () => void): void => {
-  store.loadText(sampleRaw, 'sample');
-  flush();
-  settle(() => { store.setInstances(false); store.presentation.setRenderer('graphviz'); });
-  settle(changes);
+/** Reload the sample with default state, then apply `changes`, waiting for the project and its view each time. */
+const configure = async (changes: () => void): Promise<void> => {
+  await store.loadText(sampleRaw, 'sample');
+  await untilSettled(store);
+  await settle(() => { store.setInstances(false); store.presentation.setRenderer('graphviz'); });
+  await settle(changes);
 };
 
 const fieldLevel = (groupBy: 'form' | 'event' | 'arm' | 'none'): (() => void) => () => {
@@ -65,24 +65,24 @@ export const CONFIGS: EngineConfig[] = [
   { name: 'event', apply: () => configure(() => store.selection.setLevel('event')) },
   {
     name: 'event, into forms',
-    apply: () => {
-      configure(() => store.selection.setLevel('event'));
-      settle(() => store.toggleExpandEvent(firstNodeId(() => true)));
+    apply: async () => {
+      await configure(() => store.selection.setLevel('event'));
+      await settle(() => store.toggleExpandEvent(firstNodeId(() => true)));
     },
   },
   {
     name: 'form instance, into fields',
-    apply: () => {
-      configure(() => { store.selection.setLevel('form'); store.setInstances(true); });
-      settle(() => store.toggleExpandForm(firstNodeId((id) => id.includes('@'))));
+    apply: async () => {
+      await configure(() => { store.selection.setLevel('form'); store.setInstances(true); });
+      await settle(() => store.toggleExpandForm(firstNodeId((id) => id.includes('@'))));
     },
   },
   {
     name: 'field, focused and selected',
-    apply: () => {
-      configure(fieldLevel('form'));
+    apply: async () => {
+      await configure(fieldLevel('form'));
       const withEdges = store.view()!.edges[0]!.from;
-      settle(() => { store.focusing.setFocus(withEdges.split('@@')[0]!); store.selection.setSelected(withEdges); });
+      await settle(() => { store.focusing.setFocus(withEdges.split('@@')[0]!); store.selection.setSelected(withEdges); });
     },
   },
 ];
@@ -90,7 +90,7 @@ export const CONFIGS: EngineConfig[] = [
 /** What the harness hands a test: the store's view, its options and the DOT source, for the config just applied. */
 export function currentDrawInput(): DrawInput {
   return {
-    view: store.view()!, options: store.opts()!, events: store.model()!.parsed.events, dotSource: store.dotSrc(),
+    view: store.currentView()!, options: store.opts()!, events: store.catalogue()!.parsed.events, dotSource: store.dotSrc(),
   };
 }
 
@@ -131,10 +131,10 @@ export function expectedKeys(view: View): { nodes: string[]; edges: string[]; cl
 
 /** Run the app's own click resolution for one element. */
 export const clickOn = (element: Element, view: View): ClickAction =>
-  resolveClick(element, view, (id) => store.model()!.formsById.has(id));
+  resolveClick(element, view, (id) => store.catalogue()!.formsById.has(id));
 
 /** Whether swimlane draws this config, or the store falls back to ELK. */
-export const swimlaneApplies = (): boolean => (store.model()?.parsed.events ?? []).length > 0;
+export const swimlaneApplies = (): boolean => (store.catalogue()?.parsed.events ?? []).length > 0;
 
 /** A named, reviewed difference between an engine and the reference engine. */
 export interface KnownDifference {

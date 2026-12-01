@@ -9,23 +9,25 @@ import {
 } from './DetailViews';
 import type { Element as SolidElement } from 'solid-js';
 import { findNode, neighbors, isRepeatingInstance } from '../lib/graph';
-import { crossFormEdges, eventEdges, formLink, linkedFieldsOf, repeatingNote } from '../lib/detail';
+import { repeatingNote } from '../lib/detail';
+import type { Catalogue, FormLink, NodeDetail } from '../lib/projectService';
 import { classifyDetail } from '../lib/detailKind';
 import type { DetailFacts } from '../lib/detailKind';
 import { resolveExploreTarget } from '../lib/exploreTarget';
 import type { ExploreContext } from '../lib/exploreTarget';
 import { groupIdFor, parseSelection } from '../lib/selection';
-import type { Edge, EventDef, Field, Form, FormNode, FormPair, LogicNode, Model, NeighborDir, View, ViewEdge, ViewNode } from '../lib/types';
+import type { EventDef, Field, Form, FormNode, FormPair, LogicNode, Model, NeighborDir, View, ViewEdge, ViewNode } from '../lib/types';
 import {
-  need, model, view, opts, selection, setExplore, expanded,
+  need, catalogue, tsModel, nodeReply, linkReply, view, opts, selection, setExplore, expanded,
   currentExploration, exploreVisible, instanceMode, formLabel, expandRef, collapseRef, toggleExpandForm, toggleExpandEvent, expandedEvents, jumpToField, focusing,
 } from '../store';
 
 const { setFocus, setPair } = focusing;
 const { level, selected, selectedEdge, setSelectedEdge, setSelected, setLevel } = selection;
 
-const isDefinedVariable = (variable: string): boolean => need(model()).byVar.has(variable);
+const isDefinedVariable = (variable: string): boolean => need(catalogue()).byVar.has(variable);
 
+// The explore buttons still read the in-process TypeScript model's neighbours: step 2b moves them to node().neighbours.
 function exploreButton(m: Model, t: string, dir: NeighborDir, label: string, tip: string) {
   const ex = currentExploration();
   const vis = ex ? exploreVisible(ex) : new Set<string>();
@@ -55,7 +57,7 @@ function instanceNodeFor(id: string): ViewNode | undefined {
 }
 
 function exploreContext(): ExploreContext {
-  const m = need(model());
+  const m = need(catalogue());
   const instanceModeOn = instanceMode();
   return {
     level: level(),
@@ -86,7 +88,7 @@ function ExploreRow(props: { id: string }) {
     const plan = resolveExploreTarget(exploreContext(), props.id);
     if (plan.kind === 'none') return '';
     if (plan.kind === 'hint') return <div class="muted small" style="margin:6px 0">{plan.message}</div>;
-    const m = need(model());
+    const m = need(tsModel());
     const btn = (dir: NeighborDir, label: string, tip: string) => exploreButton(m, plan.target, dir, label, tip);
     if (plan.kind === 'instance') {
       return (
@@ -113,9 +115,9 @@ function ExploreRow(props: { id: string }) {
 }
 
 // a form box (cluster) clicked in the field-level graph
-function groupDetail(formId: string) {
-  const m = need(model()), fm = m.formsById.get(formId);
-  const inForm = linkedFieldsOf(m, need(opts()), formId);
+function groupDetail(formId: string, reply: NodeDetail) {
+  const fm = need(catalogue()).formsById.get(formId);
+  const inForm = reply.linkedFields;
   const seeds = [groupIdFor(formId), ...(inForm.length ? inForm : fm ? fm.fields : [])];
   const focusForm = function focusForm(): void { setPair(null); setFocus(''); setExplore({ level: 'field', seeds, exp: [] }); };
   return (
@@ -135,8 +137,8 @@ function undefinedFieldsDetail(id: string) {
 }
 
 // a form (not a field) clicked in the field-level graph
-function formDetail(fm: Form) {
-  const m = need(model()), id = fm.id;
+function formDetail(fm: Form, reply: NodeDetail) {
+  const m = need(catalogue()), id = fm.id;
   return (
     <FormDetailView
       label={fm.label}
@@ -146,7 +148,7 @@ function formDetail(fm: Form) {
       canZoom={!instanceMode()}
       zoomLabel={expanded().has(id) ? 'back to form' : 'into fields'}
       onToggleZoom={() => toggleExpandForm(id)}
-      crossFormEdges={crossFormEdges(m, id)}
+      crossFormEdges={reply.crossFormEdges}
       onOpen={setSelected}
       explore={<ExploreRow id={id} />}
       trace={<TraceControl id={id} what="form" />}
@@ -167,8 +169,8 @@ function formDisplayLogicDetail(info: FormNode, exploreId: string) {
   );
 }
 
-function logicSourceDetail(info: LogicNode, id: string, exploreId: string) {
-  const reads = need(model()).analysis.inn.get(id) ?? [];
+function logicSourceDetail(info: LogicNode, reply: NodeDetail, exploreId: string) {
+  const reads = reply.incoming;
   return (
     <LogicSourceDetailView
       label={info.label}
@@ -182,8 +184,8 @@ function logicSourceDetail(info: LogicNode, id: string, exploreId: string) {
   );
 }
 
-function ghostDetail(id: string, exploreId: string) {
-  const usedBy = (need(model()).analysis.out.get(id) ?? []).map((e) => ({ id: e.to, t: e.type }));
+function ghostDetail(id: string, reply: NodeDetail, exploreId: string) {
+  const usedBy = reply.outgoing.map((e) => ({ id: e.to, t: e.type }));
   return <GhostDetailView id={id} usedBy={usedBy} onSelect={setSelected} explore={<ExploreRow id={exploreId} />} />;
 }
 
@@ -192,10 +194,9 @@ const openWhatIf = function openWhatIf(variable: string): void {
   selection.setTab('whatif');
 };
 
-function fieldDetail(f: Field, id: string, exploreId: string) {
-  const A = need(model()).analysis;
-  const up = (A.inn.get(id) ?? []).map((e) => ({ id: e.from, t: e.type }));
-  const down = (A.out.get(id) ?? []).map((e) => ({ id: e.to, t: e.type }));
+function fieldDetail(f: Field, id: string, reply: NodeDetail, exploreId: string) {
+  const up = reply.incoming.map((e) => ({ id: e.from, t: e.type }));
+  const down = reply.outgoing.map((e) => ({ id: e.to, t: e.type }));
   return (
     <FieldDetailView
       field={f}
@@ -217,12 +218,12 @@ function eventLabel(events: EventDef[], eventId: string | null | undefined): str
   return event ? event.label : eventId || '';
 }
 
-function instanceNodeFormLabel(model: Model, node: { form: string; id: string }): string {
+function instanceNodeFormLabel(model: Catalogue, node: { form: string; id: string }): string {
   const form = model.formsById.get(node.form);
   return form ? form.label : node.form || node.id;
 }
 
-function instanceNodeLabel(model: Model, nodes: ViewNode[], nodeId: string): string {
+function instanceNodeLabel(model: Catalogue, nodes: ViewNode[], nodeId: string): string {
   const node = nodes.find((y) => y.id === nodeId);
   if (node && node.event === undefined) return node.label; // an event node of the event-level graph
   return node ? (instanceNodeFormLabel(model, node) + (node.event ? ' @ ' + eventLabel(model.parsed.events || [], node.event) : '')) : nodeId;
@@ -230,7 +231,7 @@ function instanceNodeLabel(model: Model, nodes: ViewNode[], nodeId: string): str
 
 /** A node of the Instances view: a form@event node, or a plain form id when the form is in one event. */
 function instanceDetail(node: ViewNode) {
-  const v = need(view()), m = need(model());
+  const v = need(view()), m = need(catalogue());
   const nodes = viewInstanceNodes(v);
   const id = node.id;
   const fm = m.formsById.get(node.form), evs = m.parsed.events || [];
@@ -257,9 +258,9 @@ function instanceDetail(node: ViewNode) {
 }
 
 // an event box clicked in the event-level graph
-function eventDetail(ev: EventDef) {
-  const m = need(model());
-  const { readFromEvent, readsOtherEvents } = eventEdges(m, ev.id);
+function eventDetail(ev: EventDef, reply: NodeDetail) {
+  const m = need(catalogue());
+  const { readFromEvent, readsOtherEvents } = reply.eventEdges;
   const repInstr = (m.parsed.repeatingInstruments || []).filter((r) => r.event === ev.id);
   return (
     <EventDetailView
@@ -278,8 +279,7 @@ function eventDetail(ev: EventDef) {
 }
 
 // form-level edge: the fields that make up the link
-function edgeDetail(ed: FormPair) {
-  const link = formLink(need(model()), need(opts()), ed.from, ed.to);
+function edgeDetail(ed: FormPair, link: FormLink) {
   const fl = (id: string): string => (id === '(unknown)' ? 'Undefined fields' : formLabel(id));
   const showFields = function showFields(): void { setLevel('field'); setFocus(''); setPair({ from: ed.from, to: ed.to }); setSelectedEdge(null); };
   return (
@@ -297,7 +297,7 @@ function edgeDetail(ed: FormPair) {
 
 /** Facts about one id for the classifier: its model node, Instances node, event and form. */
 function lookUpDetailFacts(id: string): DetailFacts {
-  const m = need(model());
+  const m = need(catalogue());
   const node = findNode(m, id);
   return {
     node,
@@ -307,23 +307,39 @@ function lookUpDetailFacts(id: string): DetailFacts {
   };
 }
 
+/** Shown while the service has not yet answered about the selection. */
+const loadingDetail = (): SolidElement => <div class="muted small" role="status">Loading…</div>;
+
 function detailContent(selectedId: string): SolidElement {
   const classified = classifyDetail(parseSelection(selectedId), lookUpDetailFacts);
-  if (classified.kind === 'group') return groupDetail(classified.formId);
+  if (classified.kind === 'group') {
+    const reply = nodeReply(classified.formId);
+    return reply ? groupDetail(classified.formId, reply) : loadingDetail();
+  }
   const { id, instanceId, facts } = classified;
+  // the kinds that list edges need the service's answer about the node; the others read the catalogue alone
+  const reply = classified.kind === 'form' || classified.kind === 'event' || classified.kind === 'logicSource' || classified.kind === 'ghost' || classified.kind === 'field'
+    ? nodeReply(id)
+    : undefined;
+  if (classified.kind !== 'instance' && classified.kind !== 'undefinedFields' && classified.kind !== 'formDisplayLogic' && classified.kind !== 'none' && !reply) return loadingDetail();
   // an instance-expanded field explores its instance; otherwise the node itself
   const exploreId = instanceId || id;
   switch (classified.kind) {
     case 'instance': return instanceDetail(need(facts.instanceNode));
     case 'undefinedFields': return undefinedFieldsDetail(id);
-    case 'event': return eventDetail(need(facts.event));
-    case 'form': return formDetail(need(facts.form));
+    case 'event': return eventDetail(need(facts.event), need(reply));
+    case 'form': return formDetail(need(facts.form), need(reply));
     case 'formDisplayLogic': return formDisplayLogicDetail(facts.node as FormNode, exploreId);
-    case 'logicSource': return logicSourceDetail(facts.node as LogicNode, id, exploreId);
-    case 'ghost': return ghostDetail(id, exploreId);
-    case 'field': return fieldDetail(facts.node as Field, id, exploreId);
+    case 'logicSource': return logicSourceDetail(facts.node as LogicNode, need(reply), exploreId);
+    case 'ghost': return ghostDetail(id, need(reply), exploreId);
+    case 'field': return fieldDetail(facts.node as Field, id, need(reply), exploreId);
     case 'none': return '';
   }
+}
+
+function edgeDetailContent(edge: FormPair): SolidElement {
+  const link = linkReply(edge.from, edge.to);
+  return link ? edgeDetail(edge, link) : loadingDetail();
 }
 
 export default function Detail() {
@@ -331,7 +347,7 @@ export default function Detail() {
   return (
     <Show when={selected() || selectedEdge()}>
       <DetailPanelView onClose={closeDetail}>
-        {selectedEdge() ? edgeDetail(selectedEdge() as FormPair) : selected() ? detailContent(selected() as string) : ''}
+        {selectedEdge() ? edgeDetailContent(selectedEdge() as FormPair) : selected() ? detailContent(selected() as string) : ''}
       </DetailPanelView>
     </Show>
   );

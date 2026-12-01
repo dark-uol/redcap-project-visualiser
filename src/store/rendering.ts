@@ -8,15 +8,15 @@ import { renderEngine } from '../lib/renderers';
 
 export function setupRendering(state: State, derived: Derived): void {
   const { setSvgEl, setSvgView, setBusy, setRenderMsg } = state;
-  const { effectiveRenderer, graphSrc, tooBig, graphStatus, view, opts } = derived;
-  const { model } = state;
+  const { effectiveRenderer, graphSrc, tooBig, graphStatus, currentView, currentOptions } = derived;
+  const { catalogue } = state;
 
   // untracked: monotonic id so a stale async render is discarded when a newer one has started
   let token = 0;
   let svgNow: SVGSVGElement | null = null; // mirrors svgEl for the (untracked) render step below
   const setSvg = (v: SVGSVGElement | null): void => { svgNow = v; setSvgEl(v); };
   createEffect(
-    (): RenderInput => ({ source: graphSrc(), rendererName: effectiveRenderer(), tooBig: tooBig(), status: graphStatus(), view: view(), options: opts(), events: model()?.parsed.events ?? [] }),
+    (): RenderInput => ({ source: graphSrc(), rendererName: effectiveRenderer(), tooBig: tooBig(), status: graphStatus(), view: currentView(), options: currentOptions(), events: catalogue()?.parsed.events ?? [] }),
     (input) => { renderGraph(input); },
   );
   async function renderGraph(input: RenderInput): Promise<void> {

@@ -1,4 +1,4 @@
-import { need, model, selection, effectiveRenderer, instances, setInstances, filters, presentation, captureAnchor } from '../../store';
+import { need, catalogue, selection, effectiveRenderer, instances, setInstances, filters, presentation, captureAnchor } from '../../store';
 import type { Renderer } from '../../lib/types';
 import { ViewSectionView } from './ViewSectionView';
 
@@ -9,7 +9,7 @@ const { setRenderer, dir, setDir, labelMode, setLabelMode, groupBy, setGroupBy, 
 
 /** Connector: the view options from the store, with each change written back to it. */
 export default function ViewSection() {
-  const hasEvents = (): boolean => (need(model()).parsed.events || []).length > 0;
+  const hasEvents = (): boolean => (need(catalogue()).parsed.events || []).length > 0;
   /** The selected node keeps its place on screen across the switch: the stage anchors on it before the new engine draws.
    * Switching renderer only changes geometry, never the view, so nothing else (Instances, exploration) is touched. */
   const changeRenderer = function changeRenderer(next: Renderer): void {

@@ -197,6 +197,7 @@ export interface Analysis {
   missing: Edge[];
   crossForm: Edge[];
   forward: Edge[];
+  /** Adjacency by node: edges leaving / entering it. The project service answers the detail panel from the edges, not from these. */
   out: Map<string, Edge[]>;
   inn: Map<string, Edge[]>;
 }
@@ -220,7 +221,11 @@ export interface ModelBase {
   smartDeps: Map<string, { type: DepType; smart: string[] }[]>;
 }
 
-export interface Model extends ModelBase {
+/** What the TypeScript model knows without the analysis, which is computed lazily (see `AnalysisSummary` in projectService.ts). */
+export type Model = ModelBase;
+
+/** A model together with its analysis, for callers that want both at once (tests, the real-project smoke test). */
+export interface AnalysedModel extends ModelBase {
   analysis: Analysis;
 }
 
@@ -247,6 +252,12 @@ export interface ViewFilter {
   hideIsolated: boolean;
   hideIsolatedNodes: boolean;
 }
+
+/** The part of the filter that decides which ids a node's neighbours and linked fields are: what the detail panel and explore need. */
+export type NodeFilter = Pick<ViewFilter, 'level' | 'instances' | 'eventSet' | 'types' | 'showMissing' | 'crossOnly' | 'instOnly'>;
+
+/** What the view builder reads: the filter, and how fields are grouped (the rest of `ViewPresentation` only matters to the exporters). */
+export type ViewRequest = ViewFilter & Pick<ViewPresentation, 'group' | 'groupBy'>;
 
 /** How the included elements are drawn. */
 export interface ViewPresentation {

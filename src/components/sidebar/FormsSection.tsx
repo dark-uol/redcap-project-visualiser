@@ -1,6 +1,6 @@
 import { createMemo } from 'solid-js';
 import { withFlags } from '../../lib/flags';
-import { need, model, filters } from '../../store';
+import { need, catalogue, filters } from '../../store';
 import { FormsSectionView } from './FormsSectionView';
 import type { FormRow } from './FormsSectionView';
 
@@ -9,7 +9,7 @@ const { formQ, setFormQ, formsOn, setFormsOn } = filters;
 /** Connector: the form list from the model, filtered by the search box, with ticks written back to the store. */
 export default function FormsSection() {
   // Rows depend only on the model, so they keep their identity while the ticks and the search change.
-  const forms = createMemo((): FormRow[] => need(model()).parsed.forms.map((form) => ({ id: form.id, label: form.label, fieldCount: form.fields.length })));
+  const forms = createMemo((): FormRow[] => need(catalogue()).parsed.forms.map((form) => ({ id: form.id, label: form.label, fieldCount: form.fields.length })));
   const shownForms = createMemo((): FormRow[] => {
     const query = formQ().toLowerCase().trim();
     return forms().filter((form) => !query || (form.label + ' ' + form.id).toLowerCase().includes(query));

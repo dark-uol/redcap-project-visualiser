@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import sampleXml from '../public/sample/sample.xml?raw';
 import { buildModel } from '../src/lib/graph';
 import { parseODM } from '../src/lib/parser';
-import type { Field, Model, ParsedODM } from '../src/lib/types';
+import type { AnalysedModel, Field, ParsedODM } from '../src/lib/types';
 
 interface Runtime {
   FS: { mkdirTree(path: string): void; writeFile(path: string, data: string): void };
@@ -43,9 +43,9 @@ function modelWithPython(parsed: ParsedODM): Record<string, unknown> {
 }
 
 /** The TypeScript model in the shape `model_to_dict` writes: maps as objects (insertion order kept), edge lists as indexes into `edges`. */
-function modelWithTypeScript(model: Model): Record<string, unknown> {
+function modelWithTypeScript(model: AnalysedModel): Record<string, unknown> {
   const position = new Map(model.edges.map((edge, index) => [edge, index] as const));
-  const indexes = (edges: ReturnType<typeof Array.of<Model['edges'][number]>>): number[] => edges.map((edge) => position.get(edge) as number);
+  const indexes = (edges: ReturnType<typeof Array.of<AnalysedModel['edges'][number]>>): number[] => edges.map((edge) => position.get(edge) as number);
   const mapped = <T>(map: Map<string, T>, convert: (value: T) => unknown): Record<string, unknown> => Object.fromEntries([...map].map(([key, value]) => [key, convert(value)]));
   const analysis = model.analysis;
   return JSON.parse(JSON.stringify({

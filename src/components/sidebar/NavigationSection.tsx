@@ -2,7 +2,7 @@
    The detail panel's buttons (Zoom, Show chain, Add to graph) act on the selected node; whatever they switch on is listed and cleared here. */
 import { createMemo } from 'solid-js';
 import { focusKind } from '../../lib/graph';
-import { need, model, focusing, formLabel, expanded, expandedEvents, currentExploration, exploreVisible, setExplore, toggleExpandForm, toggleExpandEvent } from '../../store';
+import { need, catalogue, focusing, formLabel, expanded, expandedEvents, currentExploration, exploreVisible, setExplore, toggleExpandForm, toggleExpandEvent } from '../../store';
 import FocusControls from '../FocusControls';
 import { NavigationSectionView } from './NavigationSectionView';
 import type { NamedOption, PairLabels } from './NavigationSectionView';
@@ -11,9 +11,9 @@ const { focus, setFocus, pair, setPair } = focusing;
 
 /** Connector: the focus, exploration, form-link focus and expansions from the store, with the clears and resets wired back to it. */
 export default function NavigationSection() {
-  const fields = () => need(model()).parsed.fields;
-  const events = () => need(model()).parsed.events || [];
-  const formOptions = createMemo((): NamedOption[] => need(model()).parsed.forms.map((form) => ({ id: form.id, label: form.label })));
+  const fields = () => need(catalogue()).parsed.fields;
+  const events = () => need(catalogue()).parsed.events || [];
+  const formOptions = createMemo((): NamedOption[] => need(catalogue()).parsed.forms.map((form) => ({ id: form.id, label: form.label })));
   const eventOptions = createMemo((): NamedOption[] => events().map((event) => ({ id: event.id, label: event.label })));
   const eventLabelOf = (eventId: string): string => events().find((event) => event.id === eventId)?.label ?? eventId;
   /** `form` or `form@event` expansion id as a readable name. */
@@ -23,7 +23,7 @@ export default function NavigationSection() {
   };
   /** The focus as a readable name, with what kind of thing it is. */
   const focusLabel = (): string => {
-    const kind = focusKind(need(model()), focus());
+    const kind = focusKind(need(catalogue()), focus());
     return kind === 'form' ? formLabel(focus()) + ' (form)' : kind === 'event' ? eventLabelOf(focus()) + ' (event)' : focus();
   };
   const zoomedForms = createMemo((): NamedOption[] => [...expanded()].map((id) => ({ id, label: expansionLabel(id) })));
@@ -41,7 +41,7 @@ export default function NavigationSection() {
   const onFocusPick = function onFocusPick(raw: string): boolean {
     const value = raw.trim();
     if (!value) { setFocus(''); return true; }
-    if (focusKind(need(model()), value) === null) return false;
+    if (focusKind(need(catalogue()), value) === null) return false;
     setExplore(null);
     setPair(null);
     setFocus(value);
