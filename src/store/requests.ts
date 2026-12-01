@@ -87,13 +87,13 @@ export function createProjectRequests(state: State, derived: Derived, service: P
         const key = linkKey(edge.from, edge.to, filterKey);
         if (requestedReplies.has(key)) return;
         requestedReplies.add(key);
-        service.link(edge.from, edge.to, nodeFilter).then((value: FormLink) => { if (stillLoaded(loaded)) storeReply(key, { kind: 'link', value }); }, () => undefined);
+        service.link(edge.from, edge.to, nodeFilter).then((value: FormLink) => { if (stillLoaded(loaded)) storeReply(key, { kind: 'link', value }); }, () => { requestedReplies.delete(key); });
       } else if (selectedId) {
         const id = detailTargetOf(selectedId);
         const key = nodeKey(id, filterKey);
         if (requestedReplies.has(key)) return;
         requestedReplies.add(key);
-        service.node(id, nodeFilter).then((value: NodeDetail) => { if (stillLoaded(loaded)) storeReply(key, { kind: 'node', value }); }, () => undefined);
+        service.node(id, nodeFilter).then((value: NodeDetail) => { if (stillLoaded(loaded)) storeReply(key, { kind: 'node', value }); }, () => { requestedReplies.delete(key); });
       }
     },
   );
@@ -166,7 +166,9 @@ export function createProjectRequests(state: State, derived: Derived, service: P
         (value) => {
           if (!stillLoaded(loaded)) return;
           setStructureReplies((previous) => {
-            const next = new Map(previous.size >= MAX_STRUCTURE_REPLIES ? [] : previous);
+            const full = previous.size >= MAX_STRUCTURE_REPLIES;
+            if (full) { requestedStructures.clear(); requestedStructures.add(key); } // the dropped ones may be asked for again
+            const next = new Map(full ? [] : previous);
             return next.set(key, value);
           });
         },
@@ -198,7 +200,7 @@ export function createProjectRequests(state: State, derived: Derived, service: P
           latestArrived.set(key, results);
           setArrivals((count) => count + 1);
         },
-        () => undefined, // the Python runtime reports through its status
+        () => { cache.requested.delete(key); }, // the Python runtime reports through its status; a later read asks again
       );
     });
   };

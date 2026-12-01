@@ -78,6 +78,8 @@ export interface WorkerClient {
   request(body: WorkerRequestBody, options?: { latestOnly?: boolean; onProgress?: (stage: string) => void }): Promise<unknown>;
   /** Feed a reply from the transport. A reply with an unknown id (already settled) is ignored. */
   receive(reply: WorkerReply): void;
+  /** The transport died (worker crashed or failed to load): reject every pending request so nothing waits forever. */
+  failAll(message: string): void;
 }
 
 /** Main-thread side: number requests, match replies by id, drop stale ones. */
@@ -103,6 +105,11 @@ export function createWorkerClient(send: (request: WorkerRequest) => void): Work
       if (entry.latestOnly && (latestIdOfKind.get(entry.kind) ?? 0) > reply.id) entry.reject(new StaleReplyError(entry.kind));
       else if ('error' in reply) entry.reject(new Error(reply.message));
       else entry.resolve(reply.result);
+    },
+    failAll(message) {
+      const entries = [...pending.values()];
+      pending.clear();
+      entries.forEach((entry) => entry.reject(new Error(message)));
     },
   };
 }

@@ -36,6 +36,7 @@ export function pythonConnection(): WorkerClient {
     const worker = new Worker(new URL('./pythonWorker.ts', import.meta.url), { type: 'module' });
     const remote: WorkerClient = createWorkerClient(function send(request) { worker.postMessage(request); });
     worker.onmessage = function receive(event: MessageEvent<WorkerReply>): void { remote.receive(event.data); };
+    worker.onerror = function failed(event: ErrorEvent): void { remote.failAll('The Python worker failed: ' + (event.message || 'it could not be started')); };
     client = remote;
   }
   return client;
