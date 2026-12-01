@@ -27,3 +27,13 @@ export async function turn(): Promise<void> {
   await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
   flush();
 }
+
+/** Waits until the service has answered about `id` under the current filter (reading it is what asks), as the explore buttons need before they work. */
+export async function untilNodeReply(store: { nodeReply: (id: string) => unknown }, id: string, maxTurns = 400): Promise<void> {
+  for (let turnCount = 0; turnCount < maxTurns; turnCount++) {
+    flush();
+    if (store.nodeReply(id)) return;
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+  }
+  throw new Error('the service never answered about ' + id);
+}

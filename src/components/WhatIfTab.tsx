@@ -1,12 +1,13 @@
 /* What if tab: one editable table of the values set (fields and smart variables, each with the event its value is for), then the explored field's state, what decides whether it is shown and what it affects. */
 import { Show, createMemo, createSignal } from 'solid-js';
 import type { Accessor } from 'solid-js';
-import { ANY_EVENT, calculationChainOf, controllersOf, dependentsOf, derivedValue, eventForField, eventsForField, eventsToEvaluate, isSmartKey, valueIsIgnored } from '../lib/whatIf';
+import { ANY_EVENT, derivedValue, eventForField, eventsForField, eventsToEvaluate, isSmartKey, valueIsIgnored } from '../lib/whatIf';
 import type { MissingInput, Visibility, VisibilityInfo } from '../lib/whatIf';
-import type { Field, Model, WhatIfEngine } from '../lib/types';
-import { computeVisibilityLogic, chooserMatches, derivationOf, displayRows, nextExploredRow, rowKeyOf, setValueText, smartVariableNames } from '../lib/whatIfRows';
+import type { Catalogue } from '../lib/projectService';
+import type { Field, WhatIfEngine } from '../lib/types';
+import { computeVisibilityLogic, chooserMatches, derivationOf, displayRows, nextExploredRow, rowKeyOf, setValueText } from '../lib/whatIfRows';
 import type { ChooserMatch, TableRow } from '../lib/whatIfRows';
-import { need, tsModel, selection, whatIf, visibilityIn, formLabel } from '../store';
+import { need, catalogue, selection, whatIf, visibilityIn, formLabel, structureOf } from '../store';
 import { IgnoredValueHintView } from './whatIfViews';
 import { LogicText, SmartValueInput, StateBadge, ValueInput, editField, eventLabel, missingText } from './whatIfParts';
 import { CalculationTableView, FieldEditorView, ValuesTableView, VisibilityTableView } from './WhatIfTabViews';
@@ -16,18 +17,18 @@ const FORM_PREFIX = 'form:';
 const CALCULATIONS_TITLE = 'Calculations';
 const MAX_MATCHES = 20;
 
-const loadedEvents = () => need(tsModel()).parsed.events || [];
-const fieldFor = (variable: string | null): Field | undefined => (variable === null ? undefined : need(tsModel()).byVar.get(variable));
+const loadedEvents = () => need(catalogue()).parsed.events || [];
+const fieldFor = (variable: string | null): Field | undefined => (variable === null ? undefined : need(catalogue()).byVar.get(variable));
 
 /** The logic depends only on the model, so it is worked out once per row and event and reused while values change. */
-const visibilityLogicCache = new WeakMap<Model, Map<string, { main: string[]; note: string }>>();
+const visibilityLogicCache = new WeakMap<Catalogue, Map<string, { main: string[]; note: string }>>();
 function visibilityLogic(id: string, event: string | null): { main: string[]; note: string } {
-  const loadedModel = need(tsModel());
-  let cache = visibilityLogicCache.get(loadedModel);
-  if (!cache) visibilityLogicCache.set(loadedModel, cache = new Map());
+  const loaded = need(catalogue());
+  let cache = visibilityLogicCache.get(loaded);
+  if (!cache) visibilityLogicCache.set(loaded, cache = new Map());
   const key = id + '|' + (event ?? '');
   let logic = cache.get(key);
-  if (!logic) cache.set(key, logic = computeVisibilityLogic(loadedModel, id, event));
+  if (!logic) cache.set(key, logic = computeVisibilityLogic(loaded, id, event));
   return logic;
 }
 
@@ -43,13 +44,12 @@ function ValuesTable() {
   const [query, setQuery] = createSignal('');
   const [listOpen, setListOpen] = createSignal(true);
   // smart variables the project's logic uses (the derived ones follow from the event and are not offered)
-  const smartNames = createMemo(() => smartVariableNames(need(tsModel())));
-  const matches = createMemo<ChooserMatch[]>(() => chooserMatches(need(tsModel()), query(), smartNames(), formLabel, MAX_MATCHES));
+  const matches = createMemo<ChooserMatch[]>(() => chooserMatches(need(catalogue()), query(), need(catalogue()).smartNames, formLabel, MAX_MATCHES));
   const choose = function choose(match: ChooserMatch): void {
     if (match.smart) {
       whatIf.addRow(match.variable, null);
     } else {
-      const event = eventForField(need(tsModel()), match.variable, whatIf.event());
+      const event = eventForField(need(catalogue()), match.variable, whatIf.event());
       whatIf.addRow(match.variable, event);
       editField(match.variable, event);
     }
@@ -99,7 +99,7 @@ function ValuesTable() {
   const rows = (): ValuesRow[] => displayRowsOf().map((row): ValuesRow => {
     const field = fieldFor(row.variable);
     const isSmart = isSmartKey(row.variable);
-    const eventIds = isSmart ? loadedEvents().map((event) => event.id) : eventsForField(need(tsModel()), row.variable);
+    const eventIds = isSmart ? loadedEvents().map((event) => event.id) : eventsForField(need(catalogue()), row.variable);
     return {
       key: rowKeyOf(row),
       variable: row.variable,
@@ -181,18 +181,18 @@ interface AffectedRow {
 const rowKey = (row: AffectedRow): string => row.id + '|' + (row.event ?? '');
 /** The form a row belongs to: a field's own form, a form node's form; undefined for an id this project does not define. */
 const formOf = (id: string): string | undefined => {
-  const loadedModel = need(tsModel());
-  return loadedModel.byVar.get(id)?.form ?? loadedModel.formNodes.get(id)?.form;
+  const loaded = need(catalogue());
+  return loaded.byVar.get(id)?.form ?? loaded.formNodes.get(id)?.form;
 };
 const isDefined = (id: string): boolean => formOf(id) !== undefined;
 
 /** Rows for the given ids in the order given, each id expanded over the events it is judged in. Repeated ids are listed once. */
 function rowsFor(ids: string[]): AffectedRow[] {
-  const loadedModel = need(tsModel());
+  const loaded = need(catalogue());
   const seen = new Set<string>();
   return ids
     .filter((id) => !seen.has(id) && !!seen.add(id))
-    .flatMap((id) => eventsToEvaluate(loadedModel, id, whatIf.event()).map((event): AffectedRow => {
+    .flatMap((id) => eventsToEvaluate(loaded, id, whatIf.event()).map((event): AffectedRow => {
       const info = visibilityIn(event, true)?.get(id);
       return { id, event, info, state: info?.state ?? 'unknown' };
     }));
@@ -266,36 +266,45 @@ function VisibilityTable(props: { title: string; emptyText: string; rows: Affect
 /** Forward: what this field's value affects, one row per dependent and event, in project order. */
 function AffectedTable(props: { field: Field }) {
   const rows = createMemo<AffectedRow[]>(() => {
-    const loadedModel = need(tsModel());
-    const order = new Map<string, number>([...loadedModel.byVar.keys(), ...loadedModel.formNodes.keys()].map((id, index) => [id, index]));
+    const structure = structureOf(props.field.variable);
+    if (!structure) return [];
+    const loaded = need(catalogue());
+    const order = new Map<string, number>([...loaded.byVar.keys(), ...loaded.formNodes.keys()].map((id, index) => [id, index]));
     // with Calculate on, a field that depends on this one through a chain of calculations and defaults counts as affected
-    const ids = [...dependentsOf(loadedModel, props.field.variable, whatIf.derive())].sort((left, right) => (order.get(left) ?? 0) - (order.get(right) ?? 0));
+    const ids = [...structure.affects].sort((left, right) => (order.get(left) ?? 0) - (order.get(right) ?? 0));
     return rowsFor(ids);
   });
-  return <VisibilityTable title="Affects" emptyText="No field or form depends on this field." rows={rows()} excludedInput={props.field} />;
+  return (
+    <Show when={structureOf(props.field.variable)}>
+      <VisibilityTable title="Affects" emptyText="No field or form depends on this field." rows={rows()} excludedInput={props.field} />
+    </Show>
+  );
 }
 
 /** Backwards: the field itself, its form's display logic, then every variable that can decide whether it is shown, nearest first. */
 function ShownWhenTable(props: { field: Field }) {
   const rows = createMemo<AffectedRow[]>(() => {
-    const loadedModel = need(tsModel());
+    const structure = structureOf(props.field.variable);
+    if (!structure) return [];
     const formNode = 'form:' + props.field.form;
     const ids = [
       props.field.variable,
-      ...(loadedModel.formNodes.has(formNode) ? [formNode] : []),
-      ...controllersOf(loadedModel, props.field.variable).map((controller) => controller.variable),
+      ...(need(catalogue()).formNodes.has(formNode) ? [formNode] : []),
+      ...structure.controllers.map((controller) => controller.variable),
     ];
     return rowsFor(ids);
   });
   // a field with no logic of its own, no form display logic and no controllers is always shown
   const hasLogic = () => rows().some((row) => { const logic = visibilityLogic(row.id, row.event); return logic.main.length > 0 || logic.note !== ''; });
   return (
-    <VisibilityTable
-      title="Shown when"
-      emptyText="Always shown: no branching logic, action tags or form display logic decide this field."
-      rows={hasLogic() ? rows() : []}
-      excludedInput={props.field}
-    />
+    <Show when={structureOf(props.field.variable)}>
+      <VisibilityTable
+        title="Shown when"
+        emptyText="Always shown: no branching logic, action tags or form display logic decide this field."
+        rows={hasLogic() ? rows() : []}
+        excludedInput={props.field}
+      />
+    </Show>
   );
 }
 
@@ -305,13 +314,15 @@ function ShownWhenTable(props: { field: Field }) {
  */
 function CalculationsTable(props: { field: Field }) {
   const rows = createMemo((): CalculationRow[] => {
-    const loadedModel = need(tsModel());
+    const structure = structureOf(props.field.variable);
+    if (!structure) return [];
+    const loaded = need(catalogue());
     const needsText = (info: VisibilityInfo | undefined): string =>
       info && info.missing.length ? 'needs: ' + info.missing.map((input) => missingText(input, whatIf.event())).join(', ') : '';
-    return calculationChainOf(loadedModel, props.field.variable).flatMap((id) => {
+    return structure.chain.flatMap((id) => {
       const field = fieldFor(id);
       const how = derivationOf(field);
-      return eventsToEvaluate(loadedModel, id, whatIf.event()).map((event): CalculationRow => {
+      return eventsToEvaluate(loaded, id, whatIf.event()).map((event): CalculationRow => {
         const results = visibilityIn(event, true);
         // a value you set wins over one worked out, as it does in the evaluation
         const setValue = setValueText(whatIf.values()[event ?? ANY_EVENT]?.[id] ?? whatIf.values()[ANY_EVENT]?.[id]);

@@ -18,18 +18,18 @@ export type { Tab, Navigation } from './common';
 const app = createRoot(() => {
   const state = createState();
   const derived = createDerived(state);
-  const service = createInProcessProjectService();
+  const service = createInProcessProjectService({ pythonIndexURL: import.meta.env.BASE_URL + 'pyodide/', onPythonStatus: state.whatIf.setPythonStatus });
   const requests = createProjectRequests(state, derived, service);
-  const exploration = createExplorationActions(state, derived);
+  const exploration = createExplorationActions(state, derived, requests);
   setupRendering(state, derived);
   const navigation = createNavigation(state);
   const loading = createLoading(state, navigation, requests, service);
-  const downloads = createDownloads(state, derived);
+  const downloads = createDownloads(state, derived, service);
   return { ...state, ...derived, ...requests, ...exploration, ...navigation, ...loading, ...downloads };
 });
 
 export const {
-  catalogue, tsModel, loading, analysis, nodeReply, linkReply, fileBase, dragOver, setDragOver, loadError, focusing, presentation, selection, whatIf, visibility, visibilityIn,
+  catalogue, loading, analysis, nodeReply, linkReply, edgesReply, structureOf, fileBase, dragOver, setDragOver, loadError, focusing, presentation, selection, whatIf, visibility, visibilityIn,
   instances, setInstances, filters,
   expanded, expandedEvents, explore, setExplore, depQ, setDepQ, fieldQ, setFieldQ,
   svgEl, svgView, busy, renderMsg, forcedFor, setForcedFor, mxCell, setMxCell, captureAnchor, setAnchorCapture,

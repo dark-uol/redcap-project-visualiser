@@ -1,17 +1,14 @@
 /* Memos derived from the state: the filtered view, presentation options, graph sources and status messages. */
-import { createMemo, createSignal } from 'solid-js';
+import { createMemo } from 'solid-js';
 import { MAX_AUTO_EDGES, TYPE_KEYS } from './common';
 import type { State } from './state';
 import { toMermaid, toDot } from '../lib/exporters';
 import { activeEventIds, enabledFormIds } from '../lib/filterSelection';
-import { evaluateVisibility } from '../lib/whatIf';
-import type { VisibilityInfo, WhatIfContext } from '../lib/whatIf';
-import type { PythonVisibilityEngine } from '../lib/pythonEngine';
-import type { Model, Renderer, Explore, ExploreFilter, NodeFilter, View, ViewFilter, ViewOptions, ViewPresentation, ViewRequest } from '../lib/types';
+import type { Renderer, Explore, ExploreFilter, NodeFilter, View, ViewFilter, ViewOptions, ViewPresentation, ViewRequest } from '../lib/types';
 
 export function createDerived(state: State) {
   const {
-    catalogue, tsModel, resolvedView, instances, expanded, expandedEvents, explore, forcedFor,
+    catalogue, resolvedView, instances, expanded, expandedEvents, explore, forcedFor,
   } = state;
   const { level } = state.selection;
   const { focus, focusDir, focusDepth, pair } = state.focusing;
@@ -136,66 +133,6 @@ export function createDerived(state: State) {
     return '';
   });
   const tooBig = createMemo<boolean>(() => (currentView()?.edges.length ?? 0) > MAX_AUTO_EDGES && forcedFor() !== dotSrc());
-  // Results per event for the current model, values, mode and engine; a fresh cache whenever any of them changes
-  interface VisibilityCache { results: Map<string, Map<string, VisibilityInfo>>; requested: Set<string> }
-  const visibilityCache = createMemo<VisibilityCache>(() => {
-    tsModel(); state.whatIf.values(); state.whatIf.mode(); state.whatIf.engine(); state.whatIf.derive();
-    return { results: new Map(), requested: new Set() };
-  });
-  // The Python engine for the loaded model, created on first use. Python loads asynchronously, so its results arrive later
-  // and `pythonArrivals` tells readers to look again.
-  const [pythonArrivals, setPythonArrivals] = createSignal(0);
-  let pythonEngine: { parsed: unknown; ready: Promise<PythonVisibilityEngine> } | null = null;
-  const pythonEngineFor = (loadedModel: Model): Promise<PythonVisibilityEngine> => {
-    if (pythonEngine?.parsed === loadedModel.parsed) return pythonEngine.ready;
-    pythonEngine?.ready.then((previous) => previous.destroy(), () => undefined);
-    state.whatIf.setPythonStatus({ kind: 'loading' });
-    const ready = import('../lib/pythonEngine')
-      .then((module) => module.createPythonVisibility(loadedModel.parsed, { indexURL: import.meta.env.BASE_URL + 'pyodide/' }))
-      .then((engine) => { state.whatIf.setPythonStatus({ kind: 'ready', version: engine.pythonVersion }); return engine; });
-    ready.catch((error: unknown) => {
-      pythonEngine = null;
-      state.whatIf.setPythonStatus({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    });
-    pythonEngine = { parsed: loadedModel.parsed, ready };
-    return ready;
-  };
-  const evaluateInPython = (cache: VisibilityCache, loadedModel: Model, key: string, context: WhatIfContext): void => {
-    if (cache.requested.has(key)) return;
-    cache.requested.add(key);
-    // Called while a view reads visibility, where writing a signal (the engine status) is not allowed: start from a microtask.
-    queueMicrotask(function startPythonEvaluation() {
-      pythonEngineFor(loadedModel)
-        .then((engine) => engine.evaluate(context))
-        .then((results) => { cache.results.set(key, results); setPythonArrivals((count) => count + 1); })
-        .catch(() => undefined); // reported through pythonStatus
-    });
-  };
-  /**
-   * Visibility as seen in `event` (null = no event), evaluated on first use. Null when nothing is set, so normal use costs nothing,
-   * unless `evenWithoutValues`: the What if tab evaluates from nothing to list what a field needs (working backwards).
-   * With the Python engine selected the answer is null until Python has loaded and evaluated it.
-   */
-  const visibilityIn = (event: string | null, evenWithoutValues = false): Map<string, VisibilityInfo> | null => {
-    const loadedModel = tsModel();
-    if (!loadedModel || (state.whatIf.valueCount() === 0 && !evenWithoutValues)) return null;
-    const cache = visibilityCache();
-    const key = event ?? '';
-    const context: WhatIfContext = { values: state.whatIf.values(), mode: state.whatIf.mode(), event, derive: state.whatIf.derive() };
-    if (state.whatIf.engine() === 'python') {
-      pythonArrivals(); // look again when a result arrives
-      const arrived = cache.results.get(key);
-      if (!arrived) evaluateInPython(cache, loadedModel, key, context);
-      return arrived ?? null;
-    }
-    let result = cache.results.get(key);
-    if (!result) {
-      result = evaluateVisibility(loadedModel, context);
-      cache.results.set(key, result);
-    }
-    return result;
-  };
-  const visibility = createMemo<Map<string, VisibilityInfo> | null>(() => visibilityIn(state.whatIf.event()));
   const formLabel = (id: string): string => {
     const f = catalogue()?.formsById.get(id);
     return f ? f.label : id;
@@ -203,7 +140,7 @@ export function createDerived(state: State) {
 
   return {
     formIds, effectiveRenderer, instanceMode, exploreVisible, currentExploration, filter, presentationOptions, opts, nodeFilterKey, viewRequest, view, currentView, currentOptions,
-    mermaidSrc, dotSrc, graphSrc, graphStatus, tooBig, formLabel, visibility, visibilityIn,
+    mermaidSrc, dotSrc, graphSrc, graphStatus, tooBig, formLabel,
   };
 }
 

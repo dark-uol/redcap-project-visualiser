@@ -5,10 +5,10 @@ import type { AnchorCapture, Tab } from './common';
 import { ANY_EVENT } from '../lib/whatIf';
 import type { WhatIfValue } from '../lib/whatIf';
 import type {
-  DepType, Direction, Explore, FocusDir, FormPair, GroupBy, LabelMode, Level, Model, PythonStatus, Renderer, View, ViewRequest, WhatIfEngine,
+  DepType, Direction, Explore, FocusDir, FormPair, GroupBy, LabelMode, Level, PythonStatus, Renderer, View, ViewRequest, WhatIfEngine,
 } from '../lib/types';
 import { pendingAnalysis } from '../lib/projectService';
-import type { AnalysisSummary, Catalogue, FormLink, NodeDetail } from '../lib/projectService';
+import type { AnalysisSummary, Catalogue, EdgesPage, FieldStructure, FormLink, NodeDetail } from '../lib/projectService';
 
 /** A view as the service answered it, with the request it was built for. */
 export interface ResolvedView { view: View; request: ViewRequest }
@@ -25,9 +25,8 @@ export function createState() {
   const nextModelSequence = (): number => ++modelSeq;
   const currentModelSequence = (): number => modelSeq;
   // The project as the UI holds it: the catalogue (nodes, forms, events, parsed metadata, counts). Edges and analysis stay behind
-  // the project service. `tsModel` is the in-process TypeScript model, for what step 2b still reads synchronously.
+  // the project service.
   const [catalogue, setCatalogue] = createSignal<Catalogue | null>(null);
-  const [tsModel, setTsModel] = createSignal<Model | null>(null);
   /** How many loads are in flight (a second drop cancels the first, so normally 0 or 1). */
   const [loading, setLoading] = createSignal(false);
   /** The latest view the service answered, with the request it answers; stale while a newer request is in flight. */
@@ -36,6 +35,10 @@ export function createState() {
   const [analysis, setAnalysis] = createSignal<AnalysisSummary>(pendingAnalysis());
   /** Replies to node()/link() requests for the detail panel, by request key. */
   const [detailReplies, setDetailReplies] = createSignal<ReadonlyMap<string, DetailReply>>(new Map());
+  /** The Dependencies table's latest answer (first rows and total match count), for the query and filter it was asked with. */
+  const [edgesReply, setEdgesReply] = createSignal<EdgesPage | null>(null);
+  /** Replies to fieldStructure() requests for the What if tab, by field and `derive`. */
+  const [structureReplies, setStructureReplies] = createSignal<ReadonlyMap<string, FieldStructure>>(new Map());
   const [fileBase, setFileBase] = createSignal('redcap');
   const [dragOver, setDragOver] = createSignal(false);
   const [loadError, setLoadError] = createSignal('');
@@ -167,8 +170,8 @@ export function createState() {
   const setAnchorCapture = (fn: AnchorCapture | null): void => { anchorCapture = fn; };
 
   return {
-    catalogue, setCatalogue, tsModel, setTsModel, loading, setLoading, resolvedView, setResolvedView, analysis, setAnalysis,
-    detailReplies, setDetailReplies, fileBase, setFileBase, dragOver, setDragOver, loadError, setLoadError,
+    catalogue, setCatalogue, loading, setLoading, resolvedView, setResolvedView, analysis, setAnalysis,
+    detailReplies, setDetailReplies, edgesReply, setEdgesReply, structureReplies, setStructureReplies, fileBase, setFileBase, dragOver, setDragOver, loadError, setLoadError,
     focusing, presentation, selection, whatIf,
     instances, setInstances: animated(setInstances), rawSetInstances: setInstances, filters, rawFilters,
     expanded, setExpanded, expandedEvents, setExpandedEvents, explore, setExplore,

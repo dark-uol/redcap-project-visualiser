@@ -1,24 +1,25 @@
 /* Interactive expansion of back / forward references, and the effects that keep it and the selection consistent with the level and instance mode. */
 import { createEffect } from 'solid-js';
-import { need } from './common';
 import type { Derived } from './derived';
 import type { State } from './state';
-import { neighbors } from '../lib/graph';
+import type { createProjectRequests } from './requests';
 import { isInstanceScopedId } from '../lib/selection';
 import type { NeighborDir } from '../lib/types';
 
-export function createExplorationActions(state: State, derived: Derived) {
-  const { tsModel, expanded, setExpanded, expandedEvents, setExpandedEvents, setExplore, captureAnchor } = state;
+export function createExplorationActions(state: State, derived: Derived, requests: Pick<ReturnType<typeof createProjectRequests>, 'nodeReply'>) {
+  const { expanded, setExpanded, expandedEvents, setExpandedEvents, setExplore, captureAnchor } = state;
   const { level, selected, setSelectedKeepingEdge } = state.selection;
   const { focus, setPair, setFocus } = state.focusing;
-  const { filter, instanceMode, currentExploration, exploreVisible, view } = derived;
+  const { instanceMode, currentExploration, exploreVisible, view } = derived;
 
+  /** Adds `t`'s neighbours in one direction to the exploration, from the service's cached answer: nothing happens before it has arrived (the explore button is disabled until then). */
   function expandRef(t: string, direction: NeighborDir): void {
+    const neighborIds = requests.nodeReply(t)?.neighbors[direction];
+    if (!neighborIds) return;
     captureAnchor(t);
     // expanding while focused keeps the focused chain: its fields become the seeds, instead of being replaced by this node alone
     const focusedFields = !currentExploration() && focus() && level() === 'field' ? (view()?.nodes ?? []).map((node) => node.id) : [];
     const exploration = currentExploration() || { level: level(), seeds: focusedFields, exp: [] };
-    const neighborIds = neighbors(need(tsModel()), need(filter()), t, direction);
     const seeds = exploreVisible(exploration).has(t) ? exploration.seeds : [...exploration.seeds, t];
     setExplore({ level: exploration.level, inst: instanceMode(), seeds, exp: [...exploration.exp, { node: t, dir: direction, added: neighborIds }] });
     setPair(null);

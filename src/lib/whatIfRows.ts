@@ -44,7 +44,7 @@ export type ChooserMatch = { variable: string; smart: boolean; text: string };
  * then the smart variables that contain it. An empty query matches nothing.
  */
 export function chooserMatches(
-  model: ModelBase,
+  model: Pick<ModelBase, 'parsed'>,
   query: string,
   smartNames: readonly string[],
   formLabelOf: (formId: string) => string,
@@ -63,7 +63,7 @@ export function chooserMatches(
 }
 
 /** The logic that decides whether a field or form is shown, in the event it is judged in: branching logic and the action tags that can hide a field, the display rules of a form. */
-export function computeVisibilityLogic(model: ModelBase, id: string, event: string | null): { main: string[]; note: string } {
+export function computeVisibilityLogic(model: Pick<ModelBase, 'byVar' | 'formNodes'>, id: string, event: string | null): { main: string[]; note: string } {
   const node = model.formNodes.get(id);
   if (node) {
     const rules = node.logic.filter((_rule, index) => {

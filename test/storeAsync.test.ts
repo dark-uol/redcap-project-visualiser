@@ -8,7 +8,7 @@ import { download } from '../src/lib/download';
 import { renderDot, renderMermaid } from '../src/lib/renderers';
 import { instanceIdFor } from '../src/lib/selection';
 import * as store from '../src/store';
-import { untilSettled } from './storeHelpers';
+import { untilNodeReply, untilSettled } from './storeHelpers';
 
 vi.mock('../src/lib/download', () => ({ download: vi.fn() }));
 vi.mock('../src/lib/renderers', () => {
@@ -261,6 +261,7 @@ describe('anchor capture', () => {
     const capture = vi.fn();
     store.setAnchorCapture(capture);
     const formId = store.catalogue()!.parsed.forms[0]!.id;
+    await untilNodeReply(store, formId);
     await settle(() => store.expandRef(formId, 'down'));
     expect(capture.mock.calls.at(-1)![0]).toBe(formId);
   });

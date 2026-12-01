@@ -8,7 +8,7 @@ import {
   GhostDetailView, GroupDetailView, InstanceDetailView, LogicSourceDetailView, UndefinedFieldsDetailView,
 } from './DetailViews';
 import type { Element as SolidElement } from 'solid-js';
-import { findNode, neighbors, isRepeatingInstance } from '../lib/graph';
+import { findNode, isRepeatingInstance } from '../lib/graph';
 import { repeatingNote } from '../lib/detail';
 import type { Catalogue, FormLink, NodeDetail } from '../lib/projectService';
 import { classifyDetail } from '../lib/detailKind';
@@ -16,9 +16,9 @@ import type { DetailFacts } from '../lib/detailKind';
 import { resolveExploreTarget } from '../lib/exploreTarget';
 import type { ExploreContext } from '../lib/exploreTarget';
 import { groupIdFor, parseSelection } from '../lib/selection';
-import type { EventDef, Field, Form, FormNode, FormPair, LogicNode, Model, NeighborDir, View, ViewEdge, ViewNode } from '../lib/types';
+import type { EventDef, Field, Form, FormNode, FormPair, LogicNode, NeighborDir, View, ViewEdge, ViewNode } from '../lib/types';
 import {
-  need, catalogue, tsModel, nodeReply, linkReply, view, opts, selection, setExplore, expanded,
+  need, catalogue, nodeReply, linkReply, view, selection, setExplore, expanded,
   currentExploration, exploreVisible, instanceMode, formLabel, expandRef, collapseRef, toggleExpandForm, toggleExpandEvent, expandedEvents, jumpToField, focusing,
 } from '../store';
 
@@ -27,16 +27,16 @@ const { level, selected, selectedEdge, setSelectedEdge, setSelected, setLevel } 
 
 const isDefinedVariable = (variable: string): boolean => need(catalogue()).byVar.has(variable);
 
-// The explore buttons still read the in-process TypeScript model's neighbours: step 2b moves them to node().neighbours.
-function exploreButton(m: Model, t: string, dir: NeighborDir, label: string, tip: string) {
+/** One explore button. Its neighbours come from the service's cached answer about `t`: until that has arrived the button is disabled and shows no count. */
+function exploreButton(t: string, dir: NeighborDir, label: string, tip: string) {
   const ex = currentExploration();
   const vis = ex ? exploreVisible(ex) : new Set<string>();
-  const nb = neighbors(m, need(opts()), t, dir);
+  const nb = nodeReply(t)?.neighbors[dir];
   const open = !!(ex && ex.exp.some((x) => x.node === t && x.dir === dir));
-  const fresh = nb.filter((x) => !vis.has(x)).length;
+  const fresh = (nb ?? []).filter((x) => !vis.has(x)).length;
   return (
-    <button class={open ? 'btn sm primary' : 'btn sm'} title={tip} disabled={!nb.length && !open} onClick={() => (open ? collapseRef(t, dir) : expandRef(t, dir))}>
-      {label} ({open ? nb.length : fresh})
+    <button class={open ? 'btn sm primary' : 'btn sm'} title={tip} disabled={!open && (!nb || !nb.length)} onClick={() => (open ? collapseRef(t, dir) : expandRef(t, dir))}>
+      {label} {nb ? '(' + (open ? nb.length : fresh) + ')' : ''}
     </button>
   );
 }
@@ -88,8 +88,7 @@ function ExploreRow(props: { id: string }) {
     const plan = resolveExploreTarget(exploreContext(), props.id);
     if (plan.kind === 'none') return '';
     if (plan.kind === 'hint') return <div class="muted small" style="margin:6px 0">{plan.message}</div>;
-    const m = need(tsModel());
-    const btn = (dir: NeighborDir, label: string, tip: string) => exploreButton(m, plan.target, dir, label, tip);
+    const btn = (dir: NeighborDir, label: string, tip: string) => exploreButton(plan.target, dir, label, tip);
     if (plan.kind === 'instance') {
       return (
         <div class="exrow"><ExploreHeading />{btn('up', '▲ depends on', 'Add the instances this one depends on')}{btn('down', '▼ used by', 'Add the instances that depend on this one')}

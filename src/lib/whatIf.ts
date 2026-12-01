@@ -39,6 +39,9 @@ export interface VisibilityInfo {
   missing: MissingInput[];
 }
 
+/** What the event helpers read: the fields, the form nodes and the events. The catalogue has all three, so they need no edges. */
+export type EventModel = Pick<ModelBase, 'parsed' | 'byVar' | 'formNodes'>;
+
 const MAX_ROUNDS = 50;
 
 /** The reasons that make a hidden field read as blank in other logic (a hidden form, branching logic that is false). Action-tag hiding is not one: it keeps the value. */
@@ -177,7 +180,7 @@ const SHOWN: VisibilityInfo = { state: 'shown', reasons: [], missing: [] };
 const NOT_IN_EVENT: VisibilityInfo = { state: 'hidden', reasons: ['form not used in this event'], missing: [] };
 
 /** False when an event is chosen and the form is not designated in it (unknown event ids are not held against the form). */
-function formUsedInEvent(model: ModelBase, formId: string, event: string | null): boolean {
+function formUsedInEvent(model: Pick<ModelBase, 'parsed'>, formId: string, event: string | null): boolean {
   if (event === null) return true;
   const definition = (model.parsed.events || []).find((candidate) => candidate.id === event);
   return !definition || definition.forms.includes(formId);
@@ -425,6 +428,11 @@ export function evaluateVisibility(model: ModelBase, context: WhatIfContext): Ma
 /** The fields each evaluateVisibility result treated as blank, so a piece of logic can be judged again exactly as it was. */
 const blankFieldsOf = new WeakMap<Map<string, VisibilityInfo>, ReadonlySet<string>>();
 
+/** The fields an evaluation treated as blank (sorted); empty for a result that did not come from evaluateVisibility or a remembered one. */
+export function blankFieldsList(results: Map<string, VisibilityInfo>): string[] {
+  return [...(blankFieldsOf.get(results) ?? [])].sort();
+}
+
 /** The values each evaluateVisibility result worked out for calculated and defaulted fields (empty unless `derive` was on). */
 const derivedValuesOf = new WeakMap<Map<string, VisibilityInfo>, ReadonlyMap<string, string>>();
 
@@ -476,12 +484,36 @@ export function rememberExplainedParts(results: Map<string, VisibilityInfo>, par
   explainedPartsOf.set(results, new Map(Object.entries(parts)));
 }
 
+/** The reply to an evaluation, as plain data (it crosses the worker boundary as JSON): the results by variable and form node, the fields treated as blank, the values worked out, and how each condition's operands came out. */
+export interface EvaluationReply {
+  results: Record<string, VisibilityInfo>;
+  blank: string[];
+  derived: Record<string, string>;
+  parts: Record<string, readonly RememberedPart[]>;
+}
+
+/** The result map of a reply, with what the reply carries about it recorded for `derivedValue`, `explainedParts` and `explainLogic`. */
+export function evaluationResults(reply: EvaluationReply): Map<string, VisibilityInfo> {
+  const results = new Map(Object.entries(reply.results));
+  rememberBlankFields(results, reply.blank);
+  rememberDerivedValues(results, Object.entries(reply.derived));
+  rememberExplainedParts(results, reply.parts);
+  return results;
+}
+
+/** A condition's operands as the evaluation judged them; the whole text as one undecided operand when the reply holds nothing for it. */
+export function explainedParts(results: Map<string, VisibilityInfo>, text: string): ExplainedPart[] {
+  const remembered = explainedPartsOf.get(results)?.get(text);
+  if (!remembered) return [{ joiner: '', text, result: undefined }];
+  return remembered.map((part) => ({ joiner: part.joiner, text: part.text, result: part.result ?? undefined }));
+}
+
 /**
  * The events in which to judge a field or form node (`form:<id>`): the selected event when its form is used there (or no event
  * is selected), otherwise every event its form is used in, in project order. A dependent that lives only in other events
  * (`[baseline][x]` read at a later visit) says nothing useful in the selected event, where its form does not exist.
  */
-export function eventsToEvaluate(model: ModelBase, nodeId: string, selectedEvent: string | null): (string | null)[] {
+export function eventsToEvaluate(model: EventModel, nodeId: string, selectedEvent: string | null): (string | null)[] {
   const formId = model.byVar.get(nodeId)?.form ?? model.formNodes.get(nodeId)?.form;
   if (selectedEvent === null || formId === undefined || formUsedInEvent(model, formId, selectedEvent)) return [selectedEvent];
   const events = (model.parsed.events || []).filter((event) => event.forms.includes(formId)).map((event) => event.id);
@@ -645,13 +677,13 @@ export function calculationChainOf(model: ModelBase, nodeId: string): string[] {
 }
 
 /** The events whose forms include the field's form, in project order (empty for a non-longitudinal project). */
-export function eventsForField(model: ModelBase, variable: string): string[] {
+export function eventsForField(model: EventModel, variable: string): string[] {
   const formId = model.byVar.get(variable)?.form;
   return (model.parsed.events || []).filter((event) => formId !== undefined && event.forms.includes(formId)).map((event) => event.id);
 }
 
 /** The event a field is edited in: `current` when its form is used there, else the first event its form is used in (null when none, e.g. not longitudinal). */
-export function eventForField(model: ModelBase, variable: string, current: string | null): string | null {
+export function eventForField(model: EventModel, variable: string, current: string | null): string | null {
   const events = eventsForField(model, variable);
   return current !== null && events.includes(current) ? current : events[0] ?? null;
 }

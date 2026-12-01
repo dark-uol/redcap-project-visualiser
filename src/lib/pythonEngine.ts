@@ -1,7 +1,7 @@
 /* The Python evaluation core (python/redcap_display) as the app sees it: Pyodide runs in a Web Worker (pythonWorker.ts) and this is its connector. Pure: no Solid, no DOM. */
 import type { ParsedODM } from './types';
-import { rememberBlankFields, rememberDerivedValues, rememberExplainedParts } from './whatIf';
-import type { RememberedPart, VisibilityInfo, WhatIfContext, WhatIfValue } from './whatIf';
+import { evaluationResults } from './whatIf';
+import type { EvaluationReply, VisibilityInfo, WhatIfContext, WhatIfValue } from './whatIf';
 import { createWorkerClient, createWorkerHandler } from './pythonProtocol';
 import type { WorkerClient, WorkerReply } from './pythonProtocol';
 import { createPythonBackend } from './pythonRuntime';
@@ -41,6 +41,8 @@ export interface PythonContext extends WhatIfContext {
 export interface PythonVisibilityEngine {
   /** One request to the worker per evaluation; the result has the shape `evaluateVisibility` returns. */
   evaluate(context: PythonContext): Promise<Map<string, VisibilityInfo>>;
+  /** The same request, answered as the plain record the worker sends: results, blank fields, derived values and judged parts. */
+  evaluateFull(context: PythonContext): Promise<EvaluationReply>;
   /** The Python version the core runs on, e.g. "3.14.2". */
   readonly pythonVersion: string;
   destroy(): void;
@@ -85,18 +87,15 @@ export async function createPythonVisibility(parsed: ParsedODM, options: PythonR
   const pythonVersion = String(await connected.request({ kind: 'init', indexURL: options.indexURL }));
   const engineId = nextEngineId++;
   await connected.request({ kind: 'load', engineId, metadata: JSON.stringify(pythonMetadata(parsed)) });
+  async function evaluateFull(context: PythonContext): Promise<EvaluationReply> {
+    const text = String(await connected.request({ kind: 'evaluate', engineId, context: JSON.stringify({ ...context, today: context.today ?? localIsoDate() }) }));
+    return JSON.parse(text) as EvaluationReply;
+  }
   return {
     pythonVersion,
+    evaluateFull,
     evaluate: async function evaluate(context: PythonContext): Promise<Map<string, VisibilityInfo>> {
-      const text = String(await connected.request({ kind: 'evaluate', engineId, context: JSON.stringify({ ...context, today: context.today ?? localIsoDate() }) }));
-      const outcome = JSON.parse(text) as {
-        results: Record<string, VisibilityInfo>; blank: string[]; derived: Record<string, string>; parts: Record<string, RememberedPart[]>;
-      };
-      const results = new Map(Object.entries(outcome.results));
-      rememberBlankFields(results, outcome.blank);
-      rememberDerivedValues(results, Object.entries(outcome.derived));
-      rememberExplainedParts(results, outcome.parts);
-      return results;
+      return evaluationResults(await evaluateFull(context));
     },
     destroy: function destroy(): void { void connected.request({ kind: 'destroy', engineId }).catch(() => undefined); },
   };

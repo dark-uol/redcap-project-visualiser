@@ -6,13 +6,20 @@
  * backend later (docs/python-first-plan.md, step 4) does not touch the UI. The model itself (edges, logic text, adjacency)
  * stays behind this interface; the UI holds the catalogue and asks explicit questions.
  */
-import { analyse, buildModelBase, buildView, findNode, neighbors } from './graph';
+import { analyse, buildModelBase, buildView, neighbors, nodeInfo } from './graph';
 import { crossFormEdges, eventEdges, formLink, linkedFieldsOf } from './detail';
 import type { FormLink } from './detail';
 import { parseODM } from './parser';
-import { smartVariableNames } from './whatIfRows';
+import { toCsv } from './exporters';
+import { edgeSearchText } from './tableFilters';
+import {
+  blankFieldsList, calculationChainOf, controllersOf, dependentsOf, derivedValues, evaluateVisibility, evaluationResults, eventsForField, eventsToEvaluate, explainLogic,
+} from './whatIf';
+import type { Controller, EvaluationReply, RememberedPart, VisibilityInfo, WhatIfContext } from './whatIf';
+import { computeVisibilityLogic, smartVariableNames } from './whatIfRows';
+import type { InstanceValues, PythonVisibilityEngine } from './pythonEngine';
 import type {
-  Analysis, DepType, Edge, Field, Form, FormNode, GhostNode, LogicNode, Model, NeighborDir, NodeFilter, ParsedODM, SelfRef, View, ViewRequest,
+  Analysis, DepType, Edge, Field, Form, FormNode, GhostNode, LogicNode, Model, NeighborDir, NodeFilter, ParsedODM, PythonStatus, SelfRef, View, ViewRequest, WhatIfEngine,
 } from './types';
 
 export type { FormLink } from './detail';
@@ -105,8 +112,49 @@ export interface NodeDetail {
   crossFormEdges: Edge[];
   /** For an event id: the edges read from the event and the edges into its forms that read other events. */
   eventEdges: { readFromEvent: Edge[]; readsOtherEvents: Edge[] };
-  /** One-step neighbour ids in the four directions, for the explore buttons (not used by the panel yet). */
-  neighbours: Record<NeighborDir, string[]>;
+  /** One-step neighbour ids in the four directions, for the explore buttons. Any id works, an instance id (`form@event`) or a form box id included; one the project does not know has none. */
+  neighbors: Record<NeighborDir, string[]>;
+}
+
+/** A row of the Dependencies table: an edge with its stable id (its position in the project's edge list) and the forms of its two ends. */
+export interface EdgeRow {
+  id: number;
+  from: string;
+  to: string;
+  type: DepType;
+  expr: string;
+  cross: boolean;
+  missing: boolean;
+  fromForm: string;
+  toForm: string;
+}
+
+/** The first rows of the Dependencies table that match, and how many match in all. */
+export interface EdgesPage {
+  rows: EdgeRow[];
+  total: number;
+}
+
+/** What the What if tab reads about one field's place in the logic (`derive`: calculations followed). */
+export interface FieldStructure {
+  /** The fields and form nodes whose visibility depends on the field. */
+  affects: string[];
+  /** The variables that can decide whether the field is shown, nearest first. */
+  controllers: Controller[];
+  /** The same with calculations followed. */
+  calculationControllers: Controller[];
+  /** The calculations and defaults connected to the field, inputs first. */
+  chain: string[];
+  /** The events whose forms include the field's form. */
+  events: string[];
+  /** The events to judge each connected node in, for the selected event (`null`: no event). */
+  eventsToEvaluate: Record<string, (string | null)[]>;
+}
+
+/** What an evaluation is asked: the what-if context (its `event` is the one viewed), the instances of repeating forms, and which engine judges. */
+export interface EvaluateContext extends WhatIfContext {
+  instances?: InstanceValues;
+  engine: WhatIfEngine;
 }
 
 // ---------- the service ----------
@@ -127,14 +175,14 @@ export interface ProjectService {
   analysis(): Promise<AnalysisSummary>;
   node(id: string, filter: NodeFilter): Promise<NodeDetail>;
   link(from: string, to: string, filter: NodeFilter): Promise<FormLink>;
-}
-
-/**
- * The in-process backend only: the TypeScript model itself. Left for what 2b moves behind the service (evaluate, field
- * structure, the Dependencies table, explore, CSV); a worker backend does not implement it.
- */
-export interface InProcessProjectService extends ProjectService {
-  inProcessModel(): Model;
+  /** The Dependencies table: the first `limit` edges the filter lets through whose text contains `query`, and how many match. */
+  edges(query: string, filter: NodeFilter, limit: number): Promise<EdgesPage>;
+  /** Whole-project visibility in the context's event, with the fields treated as blank, the values worked out and the judged parts of every condition the What if tab shows. */
+  evaluate(context: EvaluateContext): Promise<EvaluationReply>;
+  /** The structure around one field for the What if tab. The reply does not depend on the values, so a caller may keep it for the project. */
+  fieldStructure(id: string, derive: boolean, event?: string | null): Promise<FieldStructure>;
+  /** The dependency list as CSV text: every edge, or only those of the given types. */
+  csv(types?: readonly DepType[]): Promise<string>;
 }
 
 const abortError = (): Error => Object.assign(new Error('Load cancelled'), { name: 'AbortError' });
@@ -177,7 +225,7 @@ export function summariseAnalysis(model: Model, analysis: Analysis): AnalysisSum
 
 const NEIGHBOUR_DIRECTIONS: NeighborDir[] = ['up', 'down', 'fup', 'fdown'];
 
-/** Neighbour ids for an id the model may not know (an instance id, say): unknown ids have none. */
+/** Neighbour ids for any id: an instance or form box id is understood by `neighbors`, one the model does not know has none. */
 function neighbourLists(model: Model, filter: NodeFilter, id: string): Record<NeighborDir, string[]> {
   const lists: Record<NeighborDir, string[]> = { up: [], down: [], fup: [], fdown: [] };
   NEIGHBOUR_DIRECTIONS.forEach((direction) => {
@@ -186,17 +234,64 @@ function neighbourLists(model: Model, filter: NodeFilter, id: string): Record<Ne
   return lists;
 }
 
-export function createInProcessProjectService(): InProcessProjectService {
+const unique = <Item,>(items: readonly Item[]): Item[] => [...new Set(items)];
+
+const formOfNode = (model: Model, id: string): string => nodeInfo(model, id).form;
+
+/** Every condition the What if tab can show for the viewed event: each field's branching logic and each display rule that applies. */
+function logicTextsOf(model: Model, event: string | null): string[] {
+  const texts: string[] = [];
+  [...model.byVar.keys(), ...model.formNodes.keys()].forEach((id) => texts.push(...computeVisibilityLogic(model, id, event).main));
+  return unique(texts);
+}
+
+/**
+ * How each condition's operands came out, for the reply. The evaluation's own judgement is used where it has one that matches the
+ * way the text splits (Python's), otherwise the TypeScript evaluator judges, with the same values and blank fields.
+ */
+function judgedParts(model: Model, context: WhatIfContext, results: Map<string, VisibilityInfo>): Record<string, RememberedPart[]> {
+  const parts: Record<string, RememberedPart[]> = {};
+  logicTextsOf(model, context.event).forEach((text) => {
+    parts[text] = explainLogic(model, context, results, text).map((part) => ({ joiner: part.joiner, text: part.text, result: part.result ?? null }));
+  });
+  return parts;
+}
+
+export interface InProcessOptions {
+  /** Where Pyodide is served from (the browser's `BASE_URL + 'pyodide/'`); the default suits Node. */
+  pythonIndexURL?: string;
+  /** Told when the Python engine starts loading, is ready or fails. */
+  onPythonStatus?: (status: PythonStatus) => void;
+}
+
+export function createInProcessProjectService(options: InProcessOptions = {}): ProjectService {
   let current: Model | null = null;
   let summary: Promise<AnalysisSummary> | null = null;
+  let edgeIds: Map<Edge, number> | null = null;
+  let edgeTexts: string[] | null = null;
+  let python: { parsed: ParsedODM; ready: Promise<PythonVisibilityEngine> } | null = null;
   const loaded = (): Model => {
     if (!current) throw new Error('No project loaded');
     return current;
   };
+  const pythonFor = (model: Model): Promise<PythonVisibilityEngine> => {
+    if (python?.parsed === model.parsed) return python.ready;
+    python?.ready.then((previous) => previous.destroy(), () => undefined);
+    options.onPythonStatus?.({ kind: 'loading' });
+    const ready = import('./pythonEngine')
+      .then((module) => module.createPythonVisibility(model.parsed, options.pythonIndexURL === undefined ? {} : { indexURL: options.pythonIndexURL }))
+      .then((engine) => { options.onPythonStatus?.({ kind: 'ready', version: engine.pythonVersion }); return engine; });
+    ready.catch((error: unknown) => {
+      if (python?.ready === ready) python = null;
+      options.onPythonStatus?.({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
+    });
+    python = { parsed: model.parsed, ready };
+    return ready;
+  };
 
   return {
-    async load(xml, options = {}) {
-      const { signal } = options;
+    async load(xml, loadOptions = {}) {
+      const { signal } = loadOptions;
       if (signal?.aborted) throw abortError();
       await yieldToBrowser(); // so the caller's in-flight state can paint before the synchronous parse
       if (signal?.aborted) throw abortError();
@@ -204,6 +299,8 @@ export function createInProcessProjectService(): InProcessProjectService {
       if (signal?.aborted) throw abortError();
       current = model;
       summary = null;
+      edgeIds = null;
+      edgeTexts = null;
       return catalogueOf(model);
     },
     async view(request) {
@@ -235,12 +332,70 @@ export function createInProcessProjectService(): InProcessProjectService {
         linkedFields: isForm ? linkedFieldsOf(model, filter, id) : [],
         crossFormEdges: isForm ? crossFormEdges(model, id) : [],
         eventEdges: isEvent ? eventEdges(model, id) : { readFromEvent: [], readsOtherEvents: [] },
-        neighbours: findNode(model, id) || isForm || isEvent ? neighbourLists(model, filter, id) : { up: [], down: [], fup: [], fdown: [] },
+        neighbors: neighbourLists(model, filter, id),
       };
     },
     async link(from, to, filter) {
       return formLink(loaded(), filter, from, to);
     },
-    inProcessModel: loaded,
+    async edges(query, filter, limit) {
+      const model = loaded();
+      if (!edgeIds || !edgeTexts) {
+        edgeIds = new Map(model.edges.map((edge, index) => [edge, index]));
+        edgeTexts = model.edges.map((edge) => edgeSearchText(model, edge));
+      }
+      const ids = edgeIds, texts = edgeTexts;
+      const needle = query.toLowerCase().trim();
+      const matching = model.edges.filter((edge, index) =>
+        filter.types.has(edge.type) && (filter.showMissing || !edge.missing) && (!needle || texts[index]!.includes(needle)));
+      const rows = matching.slice(0, Math.max(0, limit)).map((edge): EdgeRow => ({
+        id: ids.get(edge)!,
+        from: edge.from,
+        to: edge.to,
+        type: edge.type,
+        expr: edge.expr,
+        cross: edge.cross,
+        missing: !!edge.missing,
+        fromForm: formOfNode(model, edge.from),
+        toForm: formOfNode(model, edge.to),
+      }));
+      return { rows, total: matching.length };
+    },
+    async evaluate(context) {
+      const model = loaded();
+      const { engine, ...whatIfContext } = context;
+      if (engine === 'python') {
+        const outcome = await (await pythonFor(model)).evaluateFull(whatIfContext);
+        const results = evaluationResults(outcome); // so explainLogic can use Python's parts and blank fields
+        return { ...outcome, parts: judgedParts(model, whatIfContext, results) };
+      }
+      const results = evaluateVisibility(model, whatIfContext);
+      return {
+        results: Object.fromEntries(results),
+        blank: blankFieldsList(results),
+        derived: Object.fromEntries(derivedValues(results)),
+        parts: judgedParts(model, whatIfContext, results),
+      };
+    },
+    async fieldStructure(id, derive, event = null) {
+      const model = loaded();
+      const controllers = controllersOf(model, id);
+      const affects = dependentsOf(model, id, derive);
+      const chain = calculationChainOf(model, id);
+      const connected = unique([id, ...affects, ...controllers.map((controller) => controller.variable), ...chain]);
+      return {
+        affects,
+        controllers,
+        calculationControllers: controllersOf(model, id, true),
+        chain,
+        events: eventsForField(model, id),
+        eventsToEvaluate: Object.fromEntries(connected.map((node) => [node, eventsToEvaluate(model, node, event)])),
+      };
+    },
+    async csv(types) {
+      const model = loaded();
+      const chosen = types ? new Set<string>(types) : null;
+      return toCsv(model, chosen ? model.edges.filter((edge) => chosen.has(edge.type)) : model.edges);
+    },
   };
 }

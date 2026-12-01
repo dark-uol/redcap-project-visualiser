@@ -4,16 +4,16 @@ import { allTypesOn, DEFAULT_DIRECTION, DEFAULT_INSTANCES, DEFAULT_LINE_WIDTHS, 
 import type { createNavigation } from './navigation';
 import type { createProjectRequests } from './requests';
 import type { State } from './state';
-import type { InProcessProjectService } from '../lib/projectService';
+import type { ProjectService } from '../lib/projectService';
 
 export function createLoading(
   state: State,
   navigation: ReturnType<typeof createNavigation>,
   requests: ReturnType<typeof createProjectRequests>,
-  service: InProcessProjectService,
+  service: ProjectService,
 ) {
   const {
-    setCatalogue, setTsModel, setLoading, setFileBase, setLoadError, setExplore, setExpanded, nextModelSequence,
+    setCatalogue, setLoading, setFileBase, setLoadError, setExplore, setExpanded, nextModelSequence,
   } = state;
   const { setFormQ, setFormsOn, setEventsOn, setCrossOnly, setInstanceOnly, setTypesOn } = state.rawFilters;
   const { setDir, setRenderer, setLineWidths } = state.presentation;
@@ -45,7 +45,6 @@ export function createLoading(
       setLineWidths(DEFAULT_LINE_WIDTHS);
       clearValues(); setMode('form'); setEvent(null); setField(null);
       requests.resetAnswers();
-      setTsModel(service.inProcessModel());
       setCatalogue(loaded);
     } catch (e) {
       if (token === loadToken) setLoadError(errorMessage(e));

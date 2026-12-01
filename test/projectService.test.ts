@@ -1,9 +1,13 @@
 /* The in-process project service: catalogue, lazy analysis, view, and the detail panel's node and link answers (plain node, no store). */
 import sampleRaw from '../public/sample/sample.xml?raw';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { analyse, buildModelBase, buildView } from '../src/lib/graph';
+import { analyse, buildModelBase, buildView, neighbors } from '../src/lib/graph';
+import { toCsv } from '../src/lib/exporters';
+import { groupIdFor } from '../src/lib/selection';
+import { filterEdges } from '../src/lib/tableFilters';
+import { evaluationResults, explainedParts, derivedValue, calculationChainOf, controllersOf, dependentsOf, evaluateVisibility, eventsForField, eventsToEvaluate } from '../src/lib/whatIf';
 import { createInProcessProjectService, pendingAnalysis } from '../src/lib/projectService';
-import type { Catalogue, InProcessProjectService } from '../src/lib/projectService';
+import type { Catalogue, ProjectService } from '../src/lib/projectService';
 import { parseODM } from '../src/lib/parser';
 import { TYPE_KEYS } from '../src/store/common';
 import type { NodeFilter, ViewRequest } from '../src/lib/types';
@@ -20,7 +24,7 @@ const viewRequest = (overrides: Partial<ViewRequest> = {}): ViewRequest => ({
   focus: '', focusDir: 'both', focusDepth: 3, hideIsolated: true, hideIsolatedNodes: true, group: true, groupBy: 'form', ...overrides,
 });
 
-let service: InProcessProjectService;
+let service: ProjectService;
 let catalogue: Catalogue;
 const reference = buildModelBase(parseODM(sampleXml));
 
@@ -162,12 +166,38 @@ describe('node', () => {
   it('gives neighbour ids in the four directions, and none for an id it does not know', async () => {
     const id = fieldWithBoth();
     const detail = await service.node(id, nodeFilter());
-    expect(detail.neighbours.up.length).toBeGreaterThan(0);
-    expect(detail.neighbours.down.length).toBeGreaterThan(0);
-    expect(Object.keys(detail.neighbours).sort()).toEqual(['down', 'fdown', 'fup', 'up']);
-    const unknown = await service.node('form@event', nodeFilter());
-    expect(unknown.neighbours).toEqual({ up: [], down: [], fup: [], fdown: [] });
+    expect(detail.neighbors.up.length).toBeGreaterThan(0);
+    expect(detail.neighbors.down.length).toBeGreaterThan(0);
+    expect(Object.keys(detail.neighbors).sort()).toEqual(['down', 'fdown', 'fup', 'up']);
+    const unknown = await service.node('nothing-here', nodeFilter());
+    expect(unknown.neighbors).toEqual({ up: [], down: [], fup: [], fdown: [] });
     expect(unknown.incoming).toEqual([]);
+  });
+
+  /** `neighbors()`, with [] for a direction that does not apply to the id (it throws on an instance id for the whole-form directions). */
+  const neighboursOrNone = (filter: NodeFilter, id: string, direction: 'up' | 'down' | 'fup' | 'fdown'): string[] => {
+    try { return neighbors(reference, filter, id, direction); } catch { return []; }
+  };
+
+  it('gives the neighbours of an instance id and of a form box id, as neighbors() does', async () => {
+    const instances = nodeFilter({ level: 'form', instances: true });
+    const instanceView = buildView(reference, { ...viewRequest({ level: 'form', instances: true, group: false }), dir: 'LR', labelMode: 'var', edgeLabels: false, lineWidths: false });
+    const instanceIds = instanceView.nodes.map((node) => node.id).filter((id) => id.includes('@'));
+    expect(instanceIds.length).toBeGreaterThan(0);
+    const withNeighbours = instanceIds.filter((id) => neighbors(reference, instances, id, 'up').length + neighbors(reference, instances, id, 'down').length > 0);
+    expect(withNeighbours.length).toBeGreaterThan(0);
+    for (const id of instanceIds) {
+      const detail = await service.node(id, instances);
+      (['up', 'down', 'fup', 'fdown'] as const).forEach((direction) => expect(detail.neighbors[direction]).toEqual(neighboursOrNone(instances, id, direction)));
+    }
+    const field = nodeFilter();
+    const formWithLinks = reference.parsed.forms.find((form) => neighbors(reference, field, groupIdFor(form.id), 'fup').length + neighbors(reference, field, groupIdFor(form.id), 'fdown').length > 0);
+    expect(formWithLinks).toBeDefined();
+    const group = groupIdFor(formWithLinks!.id);
+    const detail = await service.node(group, field);
+    expect(detail.neighbors.fup.length + detail.neighbors.fdown.length).toBeGreaterThan(0);
+    expect(detail.neighbors.fup).toEqual(neighbors(reference, field, group, 'fup'));
+    expect(detail.neighbors.fdown).toEqual(neighbors(reference, field, group, 'fdown'));
   });
 });
 
@@ -181,4 +211,97 @@ describe('link', () => {
     expect(link.dependents.length).toBeGreaterThan(0);
     expect((await service.link(from, to, nodeFilter({ types: new Set() }))).dependencyCount).toBe(0);
   });
+});
+
+describe('edges', () => {
+  it('answers the first rows and the total, with stable numeric ids and the forms of both ends', async () => {
+    const page = await service.edges('', nodeFilter(), 5);
+    expect(page.total).toBe(filterEdges(reference, nodeFilter(), '').length);
+    expect(page.rows).toHaveLength(Math.min(5, page.total));
+    page.rows.forEach((row) => {
+      const edge = reference.edges[row.id]!;
+      expect([row.from, row.to, row.type, row.expr]).toEqual([edge.from, edge.to, edge.type, edge.expr]);
+    });
+    expect(page.rows.map((row) => row.id)).toEqual(filterEdges(reference, nodeFilter(), '').slice(0, 5).map((edge) => reference.edges.indexOf(edge)));
+    const again = await service.edges('', nodeFilter(), 5);
+    expect(again.rows.map((row) => row.id)).toEqual(page.rows.map((row) => row.id));
+  });
+
+  it('matches the query over both ends, their forms, the type and the expression, and honours the filter', async () => {
+    for (const query of ['age', '  CALC ', 'demographics', 'zzzz-no-such-text']) {
+      const expected = filterEdges(reference, nodeFilter(), query);
+      const page = await service.edges(query, nodeFilter(), 1000);
+      expect(page.total).toBe(expected.length);
+      expect(page.rows.map((row) => row.id)).toEqual(expected.map((edge) => reference.edges.indexOf(edge)));
+    }
+    const calcOnly = await service.edges('', nodeFilter({ types: new Set(['calc']) }), 1000);
+    expect(calcOnly.rows.every((row) => row.type === 'calc')).toBe(true);
+    expect((await service.edges('', nodeFilter({ showMissing: false }), 1000)).rows.some((row) => row.missing)).toBe(false);
+  });
+});
+
+describe('csv', () => {
+  it('is toCsv of every edge, or of the edges of the given types', async () => {
+    expect(await service.csv()).toBe(toCsv(reference, reference.edges));
+    expect(await service.csv(['calc'])).toBe(toCsv(reference, reference.edges.filter((edge) => edge.type === 'calc')));
+  });
+});
+
+describe('fieldStructure', () => {
+  it('answers what the What if tab reads, as the pure functions do', async () => {
+    for (const field of reference.parsed.fields.slice(0, 40)) {
+      for (const derive of [false, true]) {
+        const structure = await service.fieldStructure(field.variable, derive);
+        expect(structure.affects).toEqual(dependentsOf(reference, field.variable, derive));
+        expect(structure.controllers).toEqual(controllersOf(reference, field.variable));
+        expect(structure.calculationControllers).toEqual(controllersOf(reference, field.variable, true));
+        expect(structure.chain).toEqual(calculationChainOf(reference, field.variable));
+        expect(structure.events).toEqual(eventsForField(reference, field.variable));
+        const event = reference.parsed.events[1]?.id ?? null;
+        const viewed = await service.fieldStructure(field.variable, derive, event);
+        Object.entries(viewed.eventsToEvaluate).forEach(([node, events]) => expect(events).toEqual(eventsToEvaluate(reference, node, event)));
+      }
+    }
+  });
+});
+
+describe('evaluate', () => {
+  const values = { '': { age: '30', sex: '2' } };
+  const context = (over: object = {}) => ({ values, mode: 'form' as const, event: null, derive: true, engine: 'typescript' as const, ...over });
+
+  it('answers results, blank fields, derived values and the judged parts of every condition, as plain data', async () => {
+    const reply = await service.evaluate(context());
+    const expected = evaluateVisibility(reference, { values, mode: 'form', event: null, derive: true });
+    expect(reply.results).toEqual(Object.fromEntries(expected));
+    expect(JSON.parse(JSON.stringify(reply))).toEqual(reply);
+    const branching = reference.parsed.fields.find((field) => field.branching.trim())!.branching.trim();
+    expect(reply.parts[branching]!.map((part) => part.text).join(' ')).toContain(branching.split(' ')[0]);
+    reply.parts[branching]!.forEach((part) => expect([true, false, null]).toContain(part.result));
+  });
+
+  it('judges the display rules of the viewed event, so the table can colour them', async () => {
+    const event = reference.parsed.events[0]!.id;
+    const reply = await service.evaluate(context({ event }));
+    const rules = [...reference.formNodes.values()].flatMap((node) => node.logic.filter((_rule, index) => (node.logicEvents[index] ?? []).length === 0 || node.logicEvents[index]!.includes(event)));
+    expect(rules.length).toBeGreaterThan(0);
+    rules.forEach((rule) => expect(reply.parts[rule]).toBeDefined());
+  });
+});
+
+describe('evaluate with the Python engine', () => {
+  it('answers the same shape, with the status reported, and parts for the texts Python judged or the TypeScript evaluator fills in', async () => {
+    const statuses: string[] = [];
+    const python = createInProcessProjectService({ onPythonStatus: (status) => statuses.push(status.kind) });
+    await python.load(sampleXml);
+    const context = { values: { '': { age: '30', sex: '2' } }, mode: 'form' as const, event: null, derive: true };
+    const reply = await python.evaluate({ ...context, engine: 'python' });
+    expect(statuses).toEqual(['loading', 'ready']);
+    const typescript = await service.evaluate({ ...context, engine: 'typescript' });
+    expect(Object.fromEntries(Object.entries(reply.results).map(([key, info]) => [key, info.state]))).toEqual(
+      Object.fromEntries(Object.entries(typescript.results).map(([key, info]) => [key, info.state])));
+    expect(Object.keys(reply.parts).sort()).toEqual(Object.keys(typescript.parts).sort());
+    const results = evaluationResults(reply);
+    Object.keys(reply.parts).forEach((text) => expect(explainedParts(results, text).map((part) => part.text)).toEqual(reply.parts[text]!.map((part) => part.text)));
+    expect(derivedValue(results, 'bmi')).toBe(derivedValue(evaluationResults(typescript), 'bmi'));
+  }, 120_000);
 });

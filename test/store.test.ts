@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { download } from '../src/lib/download';
 import * as store from '../src/store';
-import { untilSettled } from './storeHelpers';
+import { untilNodeReply, untilSettled } from './storeHelpers';
 import type { FormPair } from '../src/lib/types';
 
 vi.mock('../src/lib/download', () => ({ download: vi.fn() }));
@@ -22,6 +22,12 @@ const load = async (text: string, name?: string): Promise<void> => {
 const settle = async (write: () => void): Promise<void> => {
   write();
   await untilSettled(store);
+};
+
+/** Expands a node's references once the service has told the store what they are (the explore buttons are disabled until then). */
+const expand = async (node: string, direction: 'up' | 'down' | 'fup' | 'fdown'): Promise<void> => {
+  await untilNodeReply(store, node);
+  await settle(() => store.expandRef(node, direction));
 };
 
 beforeEach(async () => {
@@ -243,7 +249,7 @@ describe('instanceMode', () => {
 describe('expansion of back / forward references', () => {
   it('expandRef adds an explore entry seeded with the node', async () => {
     const node = store.view()!.nodes[0]!.id;
-    await settle(() => store.expandRef(node, 'up'));
+    await expand(node, 'up');
     const ex = store.currentExploration();
     expect(ex).not.toBeNull();
     expect(ex!.seeds).toContain(node);
@@ -252,9 +258,16 @@ describe('expansion of back / forward references', () => {
     expect(store.exploreVisible(ex!).has(node)).toBe(true);
   });
 
+  it('expandRef does nothing until the service has answered about the node', async () => {
+    const node = store.view()!.nodes[0]!.id;
+    store.expandRef(node, 'up');
+    flush();
+    expect(store.explore()).toBeNull();
+  });
+
   it('collapseRef removes that expansion step', async () => {
     const node = store.view()!.nodes[0]!.id;
-    await settle(() => store.expandRef(node, 'up'));
+    await expand(node, 'up');
     await settle(() => store.collapseRef(node, 'up'));
     expect(store.currentExploration()?.exp ?? []).toHaveLength(0);
   });
@@ -266,7 +279,7 @@ describe('expansion of back / forward references', () => {
   });
 
   it('changing level clears the explore state', async () => {
-    await settle(() => store.expandRef(store.view()!.nodes[0]!.id, 'down'));
+    await expand(store.view()!.nodes[0]!.id, 'down');
     expect(store.explore()).not.toBeNull();
     await settle(() => store.selection.setLevel('field'));
     expect(store.explore()).toBeNull();
@@ -285,7 +298,7 @@ describe('toggleExpandForm', () => {
 
 describe('downloads', () => {
   it('downloadCsv downloads dependencies as CSV named after the file', async () => {
-    store.downloadCsv();
+    await store.downloadCsv();
     expect(download).toHaveBeenCalledTimes(1);
     const [name, body, mime] = vi.mocked(download).mock.calls[0]!;
     expect(name).toBe('sample_dependencies.csv');
@@ -349,7 +362,7 @@ describe('switching renderer', () => {
     await settle(() => store.selection.setLevel('form'));
     expect(store.instances()).toBe(false);
     const node = store.view()!.nodes[0]!.id;
-    await settle(() => store.expandRef(node, 'up'));
+    await expand(node, 'up');
     const before = { nodeIds: store.view()!.nodes.map((n) => n.id), exploration: JSON.stringify(store.currentExploration()), explore: JSON.stringify(store.explore()) };
     await settle(() => store.presentation.setRenderer('swimlane'));
     expect(store.effectiveRenderer()).toBe('swimlane');
