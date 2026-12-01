@@ -2,11 +2,12 @@
    explore buttons', asked for on read), the Dependencies table, the What if tab's evaluation and field structure.
    Each answer is dropped when the project it was asked about is no longer the loaded one, and an answer to a question that has since changed
    (an older table query, values that were edited again) never replaces the newer one. */
-import { createEffect, createMemo, createSignal } from 'solid-js';
+import { createEffect, createMemo, createSignal, untrack } from 'solid-js';
 import type { Derived } from './derived';
 import type { DetailReply, State } from './state';
 import { pendingAnalysis } from '../lib/projectService';
 import type { Catalogue, EvaluateContext, FieldStructure, FormLink, NodeDetail, ProjectService } from '../lib/projectService';
+import { StaleReplyError } from '../lib/pythonProtocol';
 import { parseSelection } from '../lib/selection';
 import { evaluationResults } from '../lib/whatIf';
 import type { VisibilityInfo } from '../lib/whatIf';
@@ -38,6 +39,8 @@ export function createProjectRequests(state: State, derived: Derived, service: P
   const { tab, selected, selectedEdge } = state.selection;
   const { viewRequest, filter, nodeFilterKey } = derived;
   const { whatIf } = state;
+  /** The rejection handler for a view or table query: a reply superseded by a newer question (`StaleReplyError`) is simply ignored, as is a failure. */
+  function keepWhatIsShown(error: unknown): void { if (error instanceof StaleReplyError) return; /* superseded: not an error */ }
   const stillLoaded = (loaded: Catalogue): boolean => catalogue() === loaded;
 
   // ---- the view: asked again whenever the request changes; an older answer arriving late is dropped ----
@@ -49,7 +52,7 @@ export function createProjectRequests(state: State, derived: Derived, service: P
       const token = ++viewToken;
       service.view(request).then(
         (view) => { if (token === viewToken && stillLoaded(loaded)) setResolvedView({ view, request }); },
-        () => undefined, // a failed view leaves the previous one; the graph keeps what it drew
+        keepWhatIsShown, // a superseded or failed view leaves the previous one; the graph keeps what it drew
       );
     },
   );
@@ -124,7 +127,9 @@ export function createProjectRequests(state: State, derived: Derived, service: P
   };
 
   // ---- the Dependencies table: asked only while its tab is open; the query is debounced, the filter and the project are not ----
-  const [settledQuery, setSettledQuery] = createSignal('');
+  const [settledQuery, settleQueryTo] = createSignal('');
+  let settledText = ''; // mirrors settledQuery, so the first run of the effect (an empty box, nothing to change) writes no signal while the store is being created
+  const setSettledQuery = (query: string): void => { if (query !== settledText) { settledText = query; settleQueryTo(query); } };
   createEffect(
     () => depQ(),
     (query) => {
@@ -139,14 +144,13 @@ export function createProjectRequests(state: State, derived: Derived, service: P
   });
   let edgesToken = 0;
   createEffect(
-    () => ({ loaded: catalogue(), tabName: tab(), query: settledQuery(), key: edgeFilterKey() }),
-    ({ loaded, tabName, query }) => {
-      const nodeFilter = filter();
+    () => ({ loaded: catalogue(), tabName: tab(), query: settledQuery(), key: edgeFilterKey(), nodeFilter: untrack(filter) }),
+    ({ loaded, tabName, query, nodeFilter }) => {
       if (!loaded || tabName !== 'deps' || !nodeFilter) return;
       const token = ++edgesToken;
       service.edges(query, nodeFilter, EDGE_ROW_LIMIT).then(
         (page) => { if (token === edgesToken && stillLoaded(loaded)) setEdgesReply(page); }, // a reply to an older query is dropped
-        () => undefined, // the table keeps what it showed
+        keepWhatIsShown, // a superseded or failed query leaves the table as it was
       );
     },
   );

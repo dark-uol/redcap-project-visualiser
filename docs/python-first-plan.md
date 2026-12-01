@@ -117,7 +117,9 @@ The saving over a naive design is therefore the model and the logic text, not th
    - `node(id, filter)`: the node's **unfiltered** incoming and outgoing edges with logic text (all types, missing and
      `logicsrc` included: `Detail.tsx` reads them unfiltered today), computed from the model, **not from the lazy
      analysis**; the filter-keyed `linkedFieldsOf`; the unfiltered `crossFormEdges` and `eventEdges`. The adjacency maps
-     `inn`/`out` therefore leave `Analysis` and live in the worker model.
+     `inn`/`out` therefore leave `Analysis` and live in the worker model. *Done:* `DependencyModel.out`/`inn` are built in
+     `build_model`; `DependencyModel.analysis` is a property that runs `analyse` on first use (never at load, never for
+     view/node/edges/fieldStructure) and caches it.
    - `link(from, to, filter)`: `formLink` for a selected form-to-form edge (a pair query, not a node query).
    - `node` also returns **neighbour id lists for all four directions** (`up`, `down`, `fup`, `fdown`, plus instance mode),
      keyed on the filter without `explore`/`focus`/`pair`, so there is
@@ -268,6 +270,11 @@ Steps 1 and 3 are independent and can proceed in parallel; step 2 needs only the
   counts and degrees first, with cycles, longest chain and hubs computed on demand (when their section is opened), each with
   its own busy state. Step 3's benchmark sets the size at which this applies; the response shape (`pending` per part) is
   designed in step 2a so it needs no change later.
+
+**Status (lazy analysis and superseded requests).** `build_model` no longer analyses; `Project.analysis()` is the only trigger.
+`view` and `edges` asked through `ask(..., latestOnly)` carry a `supersedeKey` (`view` / `edges`, since both are kind `ask`): the client
+rejects an older reply with `StaleReplyError` (ignored by `requests.ts`, not an error), and the worker handler answers `{stale: true}`
+without running a queued request when a newer one with the same `latestKey` has arrived. `evaluate` is deliberately not `latestOnly`.
 
 ## Open questions
 

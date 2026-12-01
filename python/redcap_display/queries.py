@@ -23,7 +23,7 @@ import json
 from collections import deque
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
-from .graph import UNKNOWN_FORM, DependencyModel, Edge, analyse, build_model
+from .graph import UNKNOWN_FORM, DependencyModel, Edge, build_model
 from .odm import parse_odm
 from .references import extract_refs, js_trim
 from .visibility import top_level_default
@@ -1151,13 +1151,12 @@ def node_detail(model: DependencyModel, node_id: str, o: ViewOptions) -> JSON:
     in all four directions at the filter's level (``explore`` / ``focus`` / ``pair`` do not change them). ``node_id`` may be an instance id
     (``form@event``) or a form box id (``@form:f``), which no catalogue holds.
     """
-    analysis = model.analysis if model.analysis is not None else analyse(model)
     form_id = _form_id_of_node(model, node_id)
     is_event = any(event["id"] == node_id for event in _events(model))
     reply: JSON = {
         "id": node_id,
-        "incoming": [edge_row(model, edge) for edge in analysis.inn.get(node_id, [])],
-        "outgoing": [edge_row(model, edge) for edge in analysis.out.get(node_id, [])],
+        "incoming": [edge_row(model, edge) for edge in model.inn.get(node_id, [])],
+        "outgoing": [edge_row(model, edge) for edge in model.out.get(node_id, [])],
         "linkedFields": [],
         "crossFormEdges": [],
         "eventEdges": {"readFromEvent": [], "readsOtherEvents": []},
@@ -1467,10 +1466,10 @@ class Project:
         }
 
     def analysis(self) -> JSON:
-        """The analysis (cycles, depth, hubs, ...), worked out once, as the project service's ``AnalysisSummary``: edge lists as ``{from, to, type}``
-        triples (no logic text), the number of cross-form edges, and ``pending`` (nothing is, the whole analysis is done at once)."""
+        """The analysis (cycles, depth, hubs, ...), worked out on the first request (loading does not do it), as the project service's ``AnalysisSummary``: edge lists as ``{from, to, type}``
+        triples (no logic text), the number of cross-form edges, and ``pending`` (nothing is: the one request does all of it)."""
         if self._analysis is None:
-            analysis = self.model.analysis if self.model.analysis is not None else analyse(self.model)
+            analysis = self.model.analysis
 
             def triples(edges: Iterable[Edge]) -> List[JSON]:
                 return [{"from": edge.from_, "to": edge.to, "type": edge.type} for edge in edges]

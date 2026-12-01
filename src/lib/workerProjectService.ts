@@ -62,10 +62,12 @@ export function createWorkerProjectService(options: WorkerServiceOptions = {}): 
     return engineId;
   };
   /** One request about the loaded project, answered as parsed JSON. The id is taken now, so an answer is always about the project asked of. */
-  const ask = async <Reply,>(request: Record<string, unknown>): Promise<Reply> => {
+  const ask = async <Reply,>(request: Record<string, unknown>, latestOnly = false): Promise<Reply> => {
     const target = loaded();
     const client = await clientFor();
-    return JSON.parse(String(await client.request({ kind: 'ask', engineId: target, request: asJson(request) }))) as Reply;
+    // `latestOnly`: a newer question of the same kind supersedes this one (the reply is dropped, the worker skips it if still queued)
+    const options = latestOnly ? { latestOnly, supersedeKey: String(request.kind) } : undefined;
+    return JSON.parse(String(await client.request({ kind: 'ask', engineId: target, request: asJson(request) }, options))) as Reply;
   };
   return {
     async load(xml, loadOptions: LoadOptions = {}) {
@@ -101,7 +103,7 @@ export function createWorkerProjectService(options: WorkerServiceOptions = {}): 
       if (previous !== null) void client.request({ kind: 'destroy', engineId: previous }).catch(() => undefined);
       return catalogueOf(catalogueJson);
     },
-    view(request: ViewRequest): Promise<View> { return ask({ kind: 'view', filter: request }); },
+    view(request: ViewRequest): Promise<View> { return ask({ kind: 'view', filter: request }, true); },
     analysis() {
       loaded();
       if (!analysisPromise) {
@@ -113,7 +115,7 @@ export function createWorkerProjectService(options: WorkerServiceOptions = {}): 
     },
     node(id: string, filter: NodeFilter): Promise<NodeDetail> { return ask({ kind: 'node', id, filter }); },
     link(from: string, to: string, filter: NodeFilter): Promise<FormLink> { return ask({ kind: 'link', from, to, filter }); },
-    edges(query: string, filter: NodeFilter, limit: number): Promise<EdgesPage> { return ask({ kind: 'edges', query, filter, limit }); },
+    edges(query: string, filter: NodeFilter, limit: number): Promise<EdgesPage> { return ask({ kind: 'edges', query, filter, limit }, true); },
     async evaluate(context: EvaluateContext): Promise<EvaluationReply> {
       const { localIsoDate } = await engineModule();
       return ask<EvaluationReply>({ kind: 'evaluate', context: { ...context, today: context.today ?? localIsoDate() } });

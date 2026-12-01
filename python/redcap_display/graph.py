@@ -103,7 +103,17 @@ class DependencyModel:
     forms_by_id: Dict[str, Dict[str, Any]]
     #: Per field: the event/context smart variables its logic sources use (no ``[field]`` edge is drawn for these).
     smart_deps: Dict[str, List[Dict[str, Any]]]
-    analysis: Optional[Analysis] = None
+    #: Edges leaving / entering each node id (every node kind), in edge order. Built at load: they are cheap and detail lookups need them.
+    out: Dict[str, List[Edge]] = dataclass_field(default_factory=dict)
+    inn: Dict[str, List[Edge]] = dataclass_field(default_factory=dict)
+    _analysis: Optional[Analysis] = dataclass_field(default=None, repr=False)
+
+    @property
+    def analysis(self) -> Analysis:
+        """Cycles, depth, hubs and the rest: worked out on first use (never at load) and kept."""
+        if self._analysis is None:
+            self._analysis = analyse(self)
+        return self._analysis
 
     def find_node(self, variable: str) -> Optional[Dict[str, Any]]:
         """The node behind an id, if the model knows it."""
@@ -257,12 +267,19 @@ def build_model(parsed: Mapping[str, Any]) -> DependencyModel:
                 continue
             _annotate_reference_edge(add(token.name, node, "logicsrc", js_trim(source["logic"]), False), tokens, index, event_ids, smart)
 
-    model = DependencyModel(
+    out: Dict[str, List[Edge]] = {}
+    inn: Dict[str, List[Edge]] = {}
+    for variable in [*by_var, *ghosts, *form_nodes, *logic_nodes]:
+        out[variable] = []
+        inn[variable] = []
+    for edge in edges:
+        out[edge.from_].append(edge)
+        inn[edge.to].append(edge)
+    # the analysis is not done here: ``model.analysis`` works it out when first asked
+    return DependencyModel(
         parsed=parsed, by_var=by_var, ghosts=ghosts, form_nodes=form_nodes, logic_nodes=logic_nodes, edges=edges,
-        self_refs=self_refs, forms_by_id={form["id"]: form for form in forms}, smart_deps=smart_deps,
+        self_refs=self_refs, forms_by_id={form["id"]: form for form in forms}, smart_deps=smart_deps, out=out, inn=inn,
     )
-    model.analysis = analyse(model)
-    return model
 
 
 def strongly_connected_components(adjacency: Mapping[str, Sequence[str]]) -> List[List[str]]:
@@ -318,14 +335,7 @@ def analyse(model: DependencyModel) -> Analysis:
     """``analyse``: cycles, longest logic chain, degree, hubs, isolated fields and the edge lists the Analysis tab shows."""
     variables = list(model.by_var)
     real_variables = [item["variable"] for item in (model.parsed.get("fields") or [])]
-    out: Dict[str, List[Edge]] = {}
-    inn: Dict[str, List[Edge]] = {}
-    for variable in [*variables, *model.ghosts, *model.form_nodes, *model.logic_nodes]:
-        out[variable] = []
-        inn[variable] = []
-    for edge in model.edges:
-        out[edge.from_].append(edge)
-        inn[edge.to].append(edge)
+    out, inn = model.out, model.inn
 
     # strongly connected groups over the logic edges
     adjacency = {variable: [edge.to for edge in edges if edge.type in LOGIC_TYPES] for variable, edges in out.items()}
@@ -398,7 +408,6 @@ def model_to_dict(model: DependencyModel) -> Dict[str, Any]:
     """The model as JSON, shaped like the TypeScript ``Model`` with its maps as objects and its edge lists as indexes into ``edges``."""
     position = {id(edge): index for index, edge in enumerate(model.edges)}
     analysis = model.analysis
-    assert analysis is not None
     return {
         "edges": [edge.to_dict() for edge in model.edges],
         "ghosts": list(model.ghosts.values()),

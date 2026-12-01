@@ -202,6 +202,24 @@ class Analysis(unittest.TestCase):
             field("w", branching="[gone] = 1"),
         ])
 
+    def test_the_analysis_is_not_done_until_asked_for(self):
+        model = build_model(self.chain_project())
+        self.assertIsNone(model._analysis)
+        self.assertEqual([edge.to for edge in model.out["a"]], ["b", "p"])  # the adjacency is there without it
+        self.assertEqual([edge.from_ for edge in model.inn["b"]], ["a"])
+        self.assertIsNone(model._analysis)
+        first = model.analysis
+        self.assertIs(model.analysis, first)  # kept
+
+    def test_loading_and_detail_do_not_trigger_the_analysis(self):
+        from redcap_display.queries import Project, node_detail, ViewOptions
+        project = Project(self.chain_project())
+        project.view(None)
+        node_detail(project.model, "c", ViewOptions(None))
+        self.assertIsNone(project.model._analysis)
+        project.analysis()
+        self.assertIsNotNone(project.model._analysis)
+
     def test_cycles_longest_chain_and_chain_length(self):
         analysis = build_model(self.chain_project()).analysis
         self.assertEqual([sorted(group) for group in analysis.cycles], [["c", "x"]])

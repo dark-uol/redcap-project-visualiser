@@ -36,6 +36,33 @@ describe('worker handler', () => {
   });
 });
 
+describe('worker handler, superseded requests', () => {
+  it('skips a queued latestKey request once a newer one with that key has arrived, and runs the rest', async () => {
+    const asked: string[] = [];
+    let release: () => void = () => undefined;
+    const handle = createWorkerHandler(backendWith({
+      init: () => new Promise<string>((resolve) => { release = () => resolve('v'); }),
+      ask: (_engineId, request) => { asked.push(request); return request; },
+    }));
+    const blocker = handle({ id: 1, kind: 'init' });
+    const oldView = handle({ id: 2, kind: 'ask', engineId: 1, request: 'view1', latestKey: 'view' });
+    const edges = handle({ id: 3, kind: 'ask', engineId: 1, request: 'edges1', latestKey: 'edges' });
+    const newView = handle({ id: 4, kind: 'ask', engineId: 1, request: 'view2', latestKey: 'view' });
+    const unkeyed = handle({ id: 5, kind: 'ask', engineId: 1, request: 'node' });
+    await Promise.resolve();
+    release();
+    expect(await Promise.all([blocker, oldView, edges, newView, unkeyed])).toEqual([
+      { id: 1, result: 'v' }, { id: 2, stale: true }, { id: 3, result: 'edges1' }, { id: 4, result: 'view2' }, { id: 5, result: 'node' },
+    ]);
+    expect(asked).toEqual(['edges1', 'view2', 'node']);
+  });
+
+  it('answers a latestKey request that nothing newer follows', async () => {
+    const handle = createWorkerHandler(backendWith());
+    expect(await handle({ id: 1, kind: 'ask', engineId: 1, request: 'q', latestKey: 'view' })).toEqual({ id: 1, result: 'q' });
+  });
+});
+
 describe('worker client', () => {
   function connected() {
     const sent: WorkerRequest[] = [];
@@ -72,6 +99,27 @@ describe('worker client', () => {
     await expect(older).rejects.toBeInstanceOf(StaleReplyError);
     expect(await newer).toBe('b');
     expect(await other).toBeNull();
+  });
+
+  it('supersedes by key, so different questions of one kind do not drop each other', async () => {
+    const { sent, client } = connected();
+    const view1 = client.request({ kind: 'ask', engineId: 1, request: 'v1' }, { latestOnly: true, supersedeKey: 'view' });
+    const edges = client.request({ kind: 'ask', engineId: 1, request: 'e' }, { latestOnly: true, supersedeKey: 'edges' });
+    const view2 = client.request({ kind: 'ask', engineId: 1, request: 'v2' }, { latestOnly: true, supersedeKey: 'view' });
+    expect(sent.map((request) => request.latestKey)).toEqual(['view', 'edges', 'view']);
+    client.receive({ id: 1, result: 'v1' });
+    client.receive({ id: 2, result: 'e' });
+    client.receive({ id: 3, result: 'v2' });
+    await expect(view1).rejects.toBeInstanceOf(StaleReplyError);
+    expect(await edges).toBe('e');
+    expect(await view2).toBe('v2');
+  });
+
+  it('rejects with StaleReplyError when the worker says it skipped the request', async () => {
+    const { client } = connected();
+    const skipped = client.request({ kind: 'ask', engineId: 1, request: 'a' }, { latestOnly: true, supersedeKey: 'view' });
+    client.receive({ id: 1, stale: true });
+    await expect(skipped).rejects.toBeInstanceOf(StaleReplyError);
   });
 
   it('keeps every reply of a kind that did not ask for latestOnly', async () => {
