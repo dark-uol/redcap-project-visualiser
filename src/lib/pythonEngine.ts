@@ -1,13 +1,14 @@
-/* The Python evaluation core (python/redcap_display) running in the browser through Pyodide. Pure: no Solid, no DOM. */
+/* The Python evaluation core (python/redcap_display) as the app sees it: Pyodide runs in a Web Worker (pythonWorker.ts) and this is its connector. Pure: no Solid, no DOM. */
 import type { ParsedODM } from './types';
 import { rememberBlankFields, rememberDerivedValues, rememberExplainedParts } from './whatIf';
 import type { RememberedPart, VisibilityInfo, WhatIfContext, WhatIfValue } from './whatIf';
+import { createWorkerClient, createWorkerHandler } from './pythonProtocol';
+import type { WorkerClient, WorkerReply } from './pythonProtocol';
+import { createPythonBackend } from './pythonRuntime';
+import type { PythonRuntimeOptions } from './pythonRuntime';
 
-/**
- * The Python sources, read straight from python/ so the browser runs exactly the files the Python tests cover.
- * Vite inlines them as text; nothing here is a copy.
- */
-const sources = import.meta.glob('../../python/redcap_display/*.py', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+export { loadPythonRuntime } from './pythonRuntime';
+export type { PythonRuntimeOptions } from './pythonRuntime';
 
 /** The part of a parsed project the Python engine reads: the TypeScript parser stays the only XML parser. */
 export function pythonMetadata(parsed: ParsedODM): unknown {
@@ -38,8 +39,8 @@ export interface PythonContext extends WhatIfContext {
 }
 
 export interface PythonVisibilityEngine {
-  /** One call across the bridge per evaluation; the result has the shape `evaluateVisibility` returns. */
-  evaluate(context: PythonContext): Map<string, VisibilityInfo>;
+  /** One request to the worker per evaluation; the result has the shape `evaluateVisibility` returns. */
+  evaluate(context: PythonContext): Promise<Map<string, VisibilityInfo>>;
   /** The Python version the core runs on, e.g. "3.14.2". */
   readonly pythonVersion: string;
   destroy(): void;
@@ -51,53 +52,44 @@ function localIsoDate(): string {
   return String(now.getFullYear()).padStart(4, '0') + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
 }
 
-/** The slice of the Pyodide API used here, so the module needs no Pyodide types at import time. */
-interface PyodideRuntime {
-  FS: { mkdirTree(path: string): void; writeFile(path: string, data: string): void };
-  runPython(code: string): unknown;
-  pyimport(name: string): { Engine: (metadata: string) => PythonEngineProxy };
-}
-interface PythonEngineProxy {
-  evaluate_json(context: string): string;
-  destroy(): void;
-}
+let client: WorkerClient | null = null;
 
-export interface PythonRuntimeOptions {
-  /** Directory the Pyodide files are served from (browser). Left out under Node, where the package supplies them. */
-  indexURL?: string;
-}
-
-const PACKAGE_ROOT = '/redcap_display_package';
-
-let runtimePromise: Promise<PyodideRuntime> | null = null;
-
-/** Load Pyodide once and put the Python package on its path. A failed load is not remembered, so the next call retries. */
-export function loadPythonRuntime(options: PythonRuntimeOptions = {}): Promise<PyodideRuntime> {
-  if (!runtimePromise) {
-    runtimePromise = (async function load(): Promise<PyodideRuntime> {
-      const { loadPyodide } = await import('pyodide');
-      const runtime = (await loadPyodide(options.indexURL ? { indexURL: options.indexURL } : {})) as unknown as PyodideRuntime;
-      runtime.FS.mkdirTree(PACKAGE_ROOT + '/redcap_display');
-      Object.entries(sources).forEach(function writeSource([path, text]) {
-        runtime.FS.writeFile(PACKAGE_ROOT + '/redcap_display/' + path.slice(path.lastIndexOf('/') + 1), text);
-      });
-      runtime.runPython('import sys\nsys.path.insert(0, "' + PACKAGE_ROOT + '")');
-      return runtime;
-    })();
-    runtimePromise.catch(function forget() { runtimePromise = null; });
+/** The one connection to the Python runtime: a Web Worker in the browser, the same protocol in-process where there is none (Node). */
+function connection(): WorkerClient {
+  if (client) return client;
+  if (typeof Worker === 'undefined') {
+    const handle = createWorkerHandler(createPythonBackend());
+    const inProcess: WorkerClient = createWorkerClient(function send(request) {
+      void handle(request).then(function reply(answer) { queueMicrotask(function deliver() { inProcess.receive(answer); }); });
+    });
+    client = inProcess;
+  } else {
+    const worker = new Worker(new URL('./pythonWorker.ts', import.meta.url), { type: 'module' });
+    const remote: WorkerClient = createWorkerClient(function send(request) { worker.postMessage(request); });
+    worker.onmessage = function receive(event: MessageEvent<WorkerReply>): void { remote.receive(event.data); };
+    client = remote;
   }
-  return runtimePromise;
+  return client;
 }
 
-/** Build an engine for one project. Evaluation is synchronous once the runtime is loaded. */
+/** Start the worker and load Pyodide now (page load), so the first evaluation does not wait for it. Never rejects. */
+export function preloadPythonRuntime(options: PythonRuntimeOptions = {}): Promise<void> {
+  return connection().request({ kind: 'init', indexURL: options.indexURL }).then(() => undefined, () => undefined);
+}
+
+let nextEngineId = 1;
+
+/** Build an engine for one project. The runtime loads (or is already loading) in the worker; evaluation is a request to it. */
 export async function createPythonVisibility(parsed: ParsedODM, options: PythonRuntimeOptions = {}): Promise<PythonVisibilityEngine> {
-  const runtime = await loadPythonRuntime(options);
-  const proxy = runtime.pyimport('redcap_display').Engine(JSON.stringify(pythonMetadata(parsed)));
-  const pythonVersion = String(runtime.runPython('import sys\n".".join(map(str, sys.version_info[:3]))'));
+  const connected = connection();
+  const pythonVersion = String(await connected.request({ kind: 'init', indexURL: options.indexURL }));
+  const engineId = nextEngineId++;
+  await connected.request({ kind: 'load', engineId, metadata: JSON.stringify(pythonMetadata(parsed)) });
   return {
     pythonVersion,
-    evaluate: function evaluate(context: PythonContext): Map<string, VisibilityInfo> {
-      const outcome = JSON.parse(proxy.evaluate_json(JSON.stringify({ ...context, today: context.today ?? localIsoDate() }))) as {
+    evaluate: async function evaluate(context: PythonContext): Promise<Map<string, VisibilityInfo>> {
+      const text = String(await connected.request({ kind: 'evaluate', engineId, context: JSON.stringify({ ...context, today: context.today ?? localIsoDate() }) }));
+      const outcome = JSON.parse(text) as {
         results: Record<string, VisibilityInfo>; blank: string[]; derived: Record<string, string>; parts: Record<string, RememberedPart[]>;
       };
       const results = new Map(Object.entries(outcome.results));
@@ -106,6 +98,6 @@ export async function createPythonVisibility(parsed: ParsedODM, options: PythonR
       rememberExplainedParts(results, outcome.parts);
       return results;
     },
-    destroy: function destroy(): void { proxy.destroy(); },
+    destroy: function destroy(): void { void connected.request({ kind: 'destroy', engineId }).catch(() => undefined); },
   };
 }

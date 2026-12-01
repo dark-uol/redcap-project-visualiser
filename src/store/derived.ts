@@ -152,7 +152,8 @@ export function createDerived(state: State) {
     // Called while a view reads visibility, where writing a signal (the engine status) is not allowed: start from a microtask.
     queueMicrotask(function startPythonEvaluation() {
       pythonEngineFor(loadedModel)
-        .then((engine) => { cache.results.set(key, engine.evaluate(context)); setPythonArrivals((count) => count + 1); })
+        .then((engine) => engine.evaluate(context))
+        .then((results) => { cache.results.set(key, results); setPythonArrivals((count) => count + 1); })
         .catch(() => undefined); // reported through pythonStatus
     });
   };

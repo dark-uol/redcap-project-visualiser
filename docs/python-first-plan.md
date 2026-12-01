@@ -32,6 +32,13 @@ First visit is about 5.5 MB compressed (wasm 2.8, stdlib zip 2.5, loader 0.2); e
 desktop (**not measured**). Mitigations: start loading at page load, `modulepreload` the wasm, long-lived cache headers,
 and run in a Worker so nothing blocks the UI. Step 1 measures it.
 
+Step 1 status: Pyodide now runs in a module Web Worker (`src/lib/pythonWorker.ts`, protocol in `pythonProtocol.ts`, runtime
+in `pythonRuntime.ts`, connector `pythonEngine.ts`), started from `main.tsx` at page load so the runtime loads while the
+user picks a file. Cold-start numbers are still **not measured**. The wasm is not `modulepreload`ed: the worker fetches it
+itself as soon as the page loads, and an `index.html` link would not follow `BASE_PATH`. `evaluate` is now async. Stale
+replies: the client supports `latestOnly` per request kind, but `evaluate` does not use it yet, because the store's cache
+holds one request per event and dropping an older one would leave it unanswered; revisit with the `evaluate` resource in 2b.
+
 ## Architecture
 
 The model lives in the worker. The main thread holds a catalogue and asks explicit, filter-keyed questions.

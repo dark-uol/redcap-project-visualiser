@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import type { Plugin } from 'vite';
 import solid from '@solidjs/vite-plugin';
@@ -22,7 +23,7 @@ const PYODIDE_FILES: Record<string, string> = {
 
 /** Serves the Pyodide runtime at /pyodide/ in development and copies it to dist/pyodide/ in a build. */
 function pyodideRuntime(): Plugin {
-  const directory = join('node_modules', 'pyodide');
+  const directory = dirname(createRequire(import.meta.url).resolve('pyodide/package.json')); // wherever node_modules is (a git worktree shares its parent's)
   return {
     name: 'pyodide-runtime',
     configureServer(server) {
@@ -47,5 +48,7 @@ export default defineConfig(function configure({ mode }) {
   return {
     base: normalizeBase(environment.BASE_PATH),
     plugins: [solid(), pyodideRuntime()],
+    // the Python worker imports pyodide dynamically, which needs an ES-module worker
+    worker: { format: 'es' as const },
   };
 });
