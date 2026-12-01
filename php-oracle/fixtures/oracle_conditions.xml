@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ODM xmlns="http://www.cdisc.org/ns/odm/v1.3" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:redcap="https://projectredcap.org" ODMVersion="1.3.1" FileOID="000-00-0000" FileType="Snapshot" Description="Oracle" AsOfDateTime="2026-01-01T00:00:00" CreationDateTime="2026-01-01T00:00:00" SourceSystem="REDCap" SourceSystemVersion="16.0.56">
+<Study OID="Project.ORACLE"><GlobalVariables><StudyName>Oracle</StudyName><StudyDescription>Oracle</StudyDescription><ProtocolName>Oracle</ProtocolName></GlobalVariables>
+<MetaDataVersion OID="Metadata.ORACLE" Name="Oracle" redcap:RecordIdField="record_id"><Protocol>
+<StudyEventRef StudyEventOID="Event.baseline_arm_1" OrderNumber="1" Mandatory="No"/>
+<StudyEventRef StudyEventOID="Event.followup_arm_1" OrderNumber="2" Mandatory="No"/>
+<StudyEventRef StudyEventOID="Event.12_months_arm_1" OrderNumber="3" Mandatory="No"/>
+</Protocol>
+<StudyEventDef OID="Event.baseline_arm_1" Name="Baseline" Type="Common" Repeating="No" redcap:EventName="Baseline" redcap:UniqueEventName="baseline_arm_1" redcap:ArmNum="1" redcap:ArmName="Arm 1" redcap:DayOffset="0" redcap:OffsetMin="0" redcap:OffsetMax="0"><FormRef FormOID="Form.f" OrderNumber="1" Mandatory="No" redcap:FormName="f"/></StudyEventDef>
+<StudyEventDef OID="Event.followup_arm_1" Name="Followup" Type="Common" Repeating="No" redcap:EventName="Followup" redcap:UniqueEventName="followup_arm_1" redcap:ArmNum="1" redcap:ArmName="Arm 1" redcap:DayOffset="30" redcap:OffsetMin="0" redcap:OffsetMax="0"><FormRef FormOID="Form.f" OrderNumber="1" Mandatory="No" redcap:FormName="f"/></StudyEventDef>
+<StudyEventDef OID="Event.12_months_arm_1" Name="12 Months" Type="Common" Repeating="No" redcap:EventName="12 Months" redcap:UniqueEventName="12_months_arm_1" redcap:ArmNum="1" redcap:ArmName="Arm 1" redcap:DayOffset="60" redcap:OffsetMin="0" redcap:OffsetMax="0"><FormRef FormOID="Form.f" OrderNumber="1" Mandatory="No" redcap:FormName="f"/></StudyEventDef>
+<FormDef OID="Form.f" Name="F" Repeating="No" redcap:FormName="f"><ItemGroupRef ItemGroupOID="f.record_id" Mandatory="No"/></FormDef>
+<ItemGroupDef OID="f.record_id" Name="F" Repeating="No">
+<ItemRef ItemOID="record_id" Mandatory="No" redcap:Variable="record_id"/>
+<ItemRef ItemOID="a" Mandatory="No" redcap:Variable="a"/>
+<ItemRef ItemOID="b" Mandatory="No" redcap:Variable="b"/>
+<ItemRef ItemOID="x" Mandatory="No" redcap:Variable="x"/>
+<ItemRef ItemOID="s" Mandatory="No" redcap:Variable="s"/>
+<ItemRef ItemOID="blank" Mandatory="No" redcap:Variable="blank"/>
+<ItemRef ItemOID="sp" Mandatory="No" redcap:Variable="sp"/>
+<ItemRef ItemOID="d1" Mandatory="No" redcap:Variable="d1"/>
+<ItemRef ItemOID="d2" Mandatory="No" redcap:Variable="d2"/>
+<ItemRef ItemOID="cb" Mandatory="No" redcap:Variable="cb"/>
+</ItemGroupDef>
+<ItemDef OID="record_id" Name="record_id" DataType="text" Length="999" redcap:Variable="record_id" redcap:FieldType="text"><Question><TranslatedText>record_id</TranslatedText></Question></ItemDef>
+<ItemDef OID="a" Name="a" DataType="text" Length="999" redcap:Variable="a" redcap:FieldType="text"><Question><TranslatedText>a</TranslatedText></Question></ItemDef>
+<ItemDef OID="b" Name="b" DataType="text" Length="999" redcap:Variable="b" redcap:FieldType="text"><Question><TranslatedText>b</TranslatedText></Question></ItemDef>
+<ItemDef OID="x" Name="x" DataType="text" Length="999" redcap:Variable="x" redcap:FieldType="text"><Question><TranslatedText>x</TranslatedText></Question></ItemDef>
+<ItemDef OID="s" Name="s" DataType="text" Length="999" redcap:Variable="s" redcap:FieldType="text"><Question><TranslatedText>s</TranslatedText></Question></ItemDef>
+<ItemDef OID="blank" Name="blank" DataType="text" Length="999" redcap:Variable="blank" redcap:FieldType="text"><Question><TranslatedText>blank</TranslatedText></Question></ItemDef>
+<ItemDef OID="sp" Name="sp" DataType="text" Length="999" redcap:Variable="sp" redcap:FieldType="text"><Question><TranslatedText>sp</TranslatedText></Question></ItemDef>
+<ItemDef OID="d1" Name="d1" DataType="text" Length="999" redcap:Variable="d1" redcap:FieldType="text"><Question><TranslatedText>d1</TranslatedText></Question></ItemDef>
+<ItemDef OID="d2" Name="d2" DataType="text" Length="999" redcap:Variable="d2" redcap:FieldType="text"><Question><TranslatedText>d2</TranslatedText></Question></ItemDef>
+<ItemDef OID="cb" Name="cb" DataType="text" Length="1" redcap:Variable="cb" redcap:FieldType="checkbox"><Question><TranslatedText>cb</TranslatedText></Question><CodeListRef CodeListOID="cb.choices"/></ItemDef>
+<CodeList OID="cb.choices" Name="cb" DataType="text"><CodeListItem CodedValue="1"><Decode><TranslatedText>Option 1</TranslatedText></Decode></CodeListItem><CodeListItem CodedValue="2"><Decode><TranslatedText>Option 2</TranslatedText></Decode></CodeListItem><CodeListItem CodedValue="3"><Decode><TranslatedText>Option 3</TranslatedText></Decode></CodeListItem></CodeList>
+</MetaDataVersion></Study></ODM>

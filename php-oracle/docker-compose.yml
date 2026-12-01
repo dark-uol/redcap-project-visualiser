@@ -1,0 +1,32 @@
+services:
+  db:
+    image: mariadb:11.8
+    environment:
+      MARIADB_DATABASE: redcap
+      MARIADB_USER: redcap
+      MARIADB_PASSWORD: redcap
+      MARIADB_ROOT_PASSWORD: root
+    volumes:
+      # REDCap's own schema, loaded on first start (read-only from the upgrade folder)
+      - ${REDCAP_DIR:-../redcap16.0.56_upgrade/redcap}/redcap_v16.0.56/Resources/sql/install.sql:/docker-entrypoint-initdb.d/1-install.sql:ro
+      - ${REDCAP_DIR:-../redcap16.0.56_upgrade/redcap}/redcap_v16.0.56/Resources/sql/install_data.sql:/docker-entrypoint-initdb.d/2-install_data.sql:ro
+      - ./sql/3-version.sql:/docker-entrypoint-initdb.d/3-version.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 20
+  php:
+    build: .
+    depends_on:
+      db: {condition: service_healthy}
+    volumes:
+      - ./:/work:ro
+      - redcap-root:/redcap
+      - ../real-projects:/real:ro   # real exports: read-only, never copied
+      - ./out:/out                  # results (gitignored)
+      - ${REDCAP_DIR:-../redcap16.0.56_upgrade/redcap}:/src:ro
+    entrypoint: ["/work/entrypoint.sh"]
+    profiles: ["run"]
+
+volumes:
+  redcap-root:

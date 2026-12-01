@@ -456,8 +456,24 @@ export interface ExplainedPart extends LogicPart { result: boolean | undefined }
  * produced `results` (from evaluateVisibility with this context), to show which part decides it.
  */
 export function explainLogic(model: ModelBase, context: WhatIfContext, results: Map<string, VisibilityInfo>, text: string): ExplainedPart[] {
+  const split = splitLogicParts(text);
+  const remembered = explainedPartsOf.get(results)?.get(text);
+  if (remembered && remembered.length === split.length && remembered.every((part, index) => part.text === split[index]!.text && part.joiner === split[index]!.joiner)) {
+    return remembered.map((part) => ({ joiner: part.joiner, text: part.text, result: part.result ?? undefined }));
+  }
   const evaluate = makeEvaluate(model, context, blankFieldsOf.get(results) ?? new Set());
-  return splitLogicParts(text).map((part) => ({ ...part, result: evaluate(part.text).result }));
+  return split.map((part) => ({ ...part, result: evaluate(part.text).result }));
+}
+
+/** An operand as the Python engine judged it (`result` null when undecided). */
+export interface RememberedPart extends LogicPart { result: boolean | null }
+
+/** The operands the Python engine judged for each condition, by condition text, per result map. */
+const explainedPartsOf = new WeakMap<Map<string, VisibilityInfo>, ReadonlyMap<string, readonly RememberedPart[]>>();
+
+/** For results that did not come from evaluateVisibility (the Python engine's): record how it judged each condition's operands, so explainLogic agrees with the State column. */
+export function rememberExplainedParts(results: Map<string, VisibilityInfo>, parts: Record<string, readonly RememberedPart[]>): void {
+  explainedPartsOf.set(results, new Map(Object.entries(parts)));
 }
 
 /**

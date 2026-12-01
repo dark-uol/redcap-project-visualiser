@@ -4,6 +4,7 @@ import datetime
 import unittest
 
 from redcap_display import Engine, evaluate_condition
+from redcap_display.logic import InvalidClock
 
 
 class _Lookup:
@@ -56,10 +57,10 @@ class InjectedClock(unittest.TestCase):
         parsed = {
             "forms": [{"id": "f"}],
             "fields": [
-                {"variable": "dob", "type": "text", "form": "f", "branching": "", "annotation": ""},
-                {"variable": "adult", "type": "text", "form": "f", "branching": 'datediff([dob], "today", "y") >= 18', "annotation": ""},
+                {"variable": "dob", "type": "text", "form": "f", "branching": "", "annotation": "", "validation": "", "choices": []},
+                {"variable": "adult", "type": "text", "form": "f", "branching": 'datediff([dob], "today", "y") >= 18', "annotation": "", "validation": "", "choices": []},
             ],
-            "formLogic": [],
+            "formLogic": [], "missingDataCodes": [],
             "events": [],
         }
         engine = Engine(parsed)
@@ -67,6 +68,60 @@ class InjectedClock(unittest.TestCase):
         # datediff counts a year as 365.2425 days, so the 18th birthday is reached a day or two after the calendar one
         self.assertEqual(engine.evaluate(dict(context, today="2023-06-14"))["adult"]["state"], "hidden")
         self.assertEqual(engine.evaluate(dict(context, today="2023-06-17"))["adult"]["state"], "shown")
+
+
+class BrowserClockIsChecked(unittest.TestCase):
+    """``evaluate_browser`` checks an injected clock as ``evaluate`` does: a malformed one raises InvalidClock, and an empty "now" is no clock."""
+
+    @staticmethod
+    def engine():
+        return Engine({
+            "forms": [{"id": "f"}],
+            "fields": [{"variable": "dob", "type": "text", "form": "f", "branching": "", "annotation": "", "validation": "", "choices": []},
+                       {"variable": "adult", "type": "text", "form": "f", "branching": 'datediff([dob], "today", "y") >= 18', "annotation": "", "validation": "", "choices": []}],
+            "formLogic": [], "missingDataCodes": [],
+            "events": [],
+        })
+
+    def test_a_malformed_today_raises_as_it_does_in_evaluate(self):
+        context = {"values": {"": {"dob": "2005-06-15"}}}
+        for bad in ("2020-13-01", "2021-02-30", "21-06-15", "today", ""):
+            with self.assertRaises(InvalidClock, msg=bad):
+                self.engine().evaluate_browser(dict(context, today=bad))
+            with self.assertRaises(InvalidClock, msg=bad):
+                self.engine().evaluate(dict(context, today=bad))   # evaluate refuses it too, once logic reads the date
+
+    def test_a_malformed_now_raises(self):
+        for bad in ("2020-01-01 25:00:00", "2020-01-01 10:61", "2020-01-01", "2020-01-01T10:00:00", "not-a-moment"):
+            with self.assertRaises(InvalidClock, msg=bad):
+                self.engine().evaluate_browser({"values": {}, "today": "2020-01-01", "now": bad})
+
+    def test_an_empty_now_is_no_clock_and_a_valid_clock_passes(self):
+        context = {"values": {"": {"dob": "2005-06-15"}}, "today": "2023-06-17"}
+        without = self.engine().evaluate_browser(context)
+        self.assertEqual(self.engine().evaluate_browser(dict(context, now=""))["pages"], without["pages"])
+        self.assertEqual(self.engine().evaluate_browser(dict(context, now="2023-06-17 09:30:00"))["pages"], without["pages"])
+
+
+def _field(variable, form, branching="", annotation="", validation=""):
+    return {"variable": variable, "type": "text", "form": form, "branching": branching, "annotation": annotation, "validation": validation, "choices": []}
+
+
+class ClockFillRead(unittest.TestCase):
+    def test_another_field_reads_the_filled_value(self):
+        engine = Engine({
+            "forms": [{"id": "f"}],
+            "fields": [
+                _field("stamp", "f", annotation="@TODAY", validation="date_ymd"),
+                _field("follow_up", "f", branching="[stamp] = '2024-05-06'"),
+            ],
+            "formLogic": [], "missingDataCodes": [],
+            "events": [],
+        })
+        context = {"today": "2024-05-06", "derive": True, "values": {"": {}}}
+        self.assertEqual(engine.evaluate_full(context)["derived"]["stamp"], "2024-05-06")
+        self.assertEqual(engine.evaluate(context)["follow_up"]["state"], "shown")
+        self.assertEqual(engine.evaluate(dict(context, today="2024-05-07"))["follow_up"]["state"], "hidden")
 
 
 if __name__ == "__main__":

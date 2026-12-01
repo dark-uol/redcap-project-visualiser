@@ -5,3 +5,8 @@ node_modules/
 dist/
 __pycache__/
 *.pyc
+php-oracle/out/
+
+# REDCap source (licensed, reference only) and stray backups
+redcap16.0.56_upgrade/
+php-oracle/*.bak

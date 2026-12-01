@@ -1,0 +1,396 @@
+{
+ "today": "2024-02-29",
+ "now": "2024-02-29 13:45:09",
+ "cases": [
+  {
+   "tag": "@NOW",
+   "fv": "",
+   "value": "2024-02-29 13:45:09"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "date_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "date_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "date_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "datetime_ymd",
+   "value": "2024-02-29 13:45"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "datetime_mdy",
+   "value": "02-29-2024 13:45"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "datetime_dmy",
+   "value": "29-02-2024 13:45"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "datetime_seconds_ymd",
+   "value": "2024-02-29 13:45:09"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "datetime_seconds_mdy",
+   "value": "02-29-2024 13:45:09"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "datetime_seconds_dmy",
+   "value": "29-02-2024 13:45:09"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "time",
+   "value": "13:45"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "time_hh_mm_ss",
+   "value": "13:45:09"
+  },
+  {
+   "tag": "@NOW",
+   "fv": "time_mm_ss",
+   "value": "45:09"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "date_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "date_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "date_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "datetime_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "datetime_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "datetime_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "datetime_seconds_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "datetime_seconds_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "datetime_seconds_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "time",
+   "value": "13:45"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "time_hh_mm_ss",
+   "value": "13:45:09"
+  },
+  {
+   "tag": "@TODAY",
+   "fv": "time_mm_ss",
+   "value": "45:09"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "",
+   "value": "2024-02-29 13:45:09"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "date_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "date_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "date_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "datetime_ymd",
+   "value": "2024-02-29 13:45"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "datetime_mdy",
+   "value": "02-29-2024 13:45"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "datetime_dmy",
+   "value": "29-02-2024 13:45"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "datetime_seconds_ymd",
+   "value": "2024-02-29 13:45:09"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "datetime_seconds_mdy",
+   "value": "02-29-2024 13:45:09"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "datetime_seconds_dmy",
+   "value": "29-02-2024 13:45:09"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "time",
+   "value": "13:45"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "time_hh_mm_ss",
+   "value": "13:45:09"
+  },
+  {
+   "tag": "@NOW-SERVER",
+   "fv": "time_mm_ss",
+   "value": "45:09"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "date_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "date_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "date_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "datetime_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "datetime_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "datetime_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "datetime_seconds_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "datetime_seconds_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "datetime_seconds_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "time",
+   "value": "13:45"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "time_hh_mm_ss",
+   "value": "13:45:09"
+  },
+  {
+   "tag": "@TODAY-SERVER",
+   "fv": "time_mm_ss",
+   "value": "45:09"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "",
+   "value": "2024-02-29 13:45:09"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "date_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "date_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "date_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "datetime_ymd",
+   "value": "2024-02-29 13:45"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "datetime_mdy",
+   "value": "02-29-2024 13:45"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "datetime_dmy",
+   "value": "29-02-2024 13:45"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "datetime_seconds_ymd",
+   "value": "2024-02-29 13:45:09"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "datetime_seconds_mdy",
+   "value": "02-29-2024 13:45:09"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "datetime_seconds_dmy",
+   "value": "29-02-2024 13:45:09"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "time",
+   "value": "13:45"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "time_hh_mm_ss",
+   "value": "13:45:09"
+  },
+  {
+   "tag": "@NOW-UTC",
+   "fv": "time_mm_ss",
+   "value": "45:09"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "date_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "date_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "date_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "datetime_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "datetime_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "datetime_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "datetime_seconds_ymd",
+   "value": "2024-02-29"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "datetime_seconds_mdy",
+   "value": "02-29-2024"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "datetime_seconds_dmy",
+   "value": "29-02-2024"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "time",
+   "value": "13:45"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "time_hh_mm_ss",
+   "value": "13:45:09"
+  },
+  {
+   "tag": "@TODAY-UTC",
+   "fv": "time_mm_ss",
+   "value": "45:09"
+  }
+ ]
+}

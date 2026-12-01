@@ -46,6 +46,8 @@ export interface Field {
   branching: string;
   calc: string;
   annotation: string;
+  /** REDCap's text validation type (`number`, `integer`, `date_dmy`, ...), or ''. */
+  validation?: string;
   required: boolean;
   choices: Choice[];
   media?: Media;
@@ -114,6 +116,10 @@ export interface ParsedODM {
   events: EventDef[];
   arms: Arm[];
   repeatingInstruments: RepeatingInstrument[];
+  /** The project's missing data codes (`NA`, `NI`, ...): values that are not data, and that make REDCap read choice fields as text. */
+  missingDataCodes?: string[];
+  /** The label of each missing data code, by code. */
+  missingDataLabels?: Record<string, string>;
 }
 
 /** One `[name]`, `[name(code)]` or `[name:mod]` reference found in a logic string. */

@@ -1,0 +1,406 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ODM xmlns="http://www.cdisc.org/ns/odm/v1.3" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:redcap="https://projectredcap.org" xsi:schemaLocation="http://www.cdisc.org/ns/odm/v1.3 schema/odm/ODM1-3-1.xsd" ODMVersion="1.3.1" FileOID="000-00-0000" FileType="Snapshot" Description="Sample Study" AsOfDateTime="2026-01-01T00:00:00" CreationDateTime="2026-01-01T00:00:00" SourceSystem="REDCap" SourceSystemVersion="14.0.0">
+<Study OID="Project.SAMPLE">
+<GlobalVariables>
+	<StudyName>Sample Cohort Study</StudyName>
+	<StudyDescription>Demo</StudyDescription>
+	<ProtocolName>Sample Cohort Study</ProtocolName>
+</GlobalVariables>
+<MetaDataVersion OID="Metadata.SAMPLE" Name="Sample Cohort Study" redcap:RecordIdField="record_id">
+	<Protocol>
+		<StudyEventRef StudyEventOID="Event.baseline_arm_1" OrderNumber="1" Mandatory="No"/>
+		<StudyEventRef StudyEventOID="Event.followup_arm_1" OrderNumber="2" Mandatory="No"/>
+		<StudyEventRef StudyEventOID="Event.longterm_arm_1" OrderNumber="3" Mandatory="No"/>
+		<StudyEventRef StudyEventOID="Event.enrol_arm_2" OrderNumber="4" Mandatory="No"/>
+		<StudyEventRef StudyEventOID="Event.followup_arm_2" OrderNumber="5" Mandatory="No"/>
+	</Protocol>
+	<StudyEventDef OID="Event.baseline_arm_1" Name="Baseline" Type="Common" Repeating="No" redcap:EventName="Baseline" redcap:UniqueEventName="baseline_arm_1" redcap:ArmNum="1" redcap:ArmName="Mother" redcap:DayOffset="0" redcap:CustomEventLabel="Baseline of [first_name]" redcap:OffsetMin="0" redcap:OffsetMax="3">
+		<FormRef FormOID="Form.demographics" OrderNumber="1" Mandatory="No" redcap:FormName="demographics"/>
+		<FormRef FormOID="Form.baseline" OrderNumber="2" Mandatory="No" redcap:FormName="baseline"/>
+		<FormRef FormOID="Form.screening" OrderNumber="3" Mandatory="No" redcap:FormName="screening"/>
+	</StudyEventDef>
+	<StudyEventDef OID="Event.followup_arm_1" Name="Follow-up" Type="Common" Repeating="Yes" redcap:EventName="Follow-up" redcap:UniqueEventName="followup_arm_1" redcap:ArmNum="1" redcap:ArmName="Mother" redcap:DayOffset="30" redcap:OffsetMin="7" redcap:OffsetMax="7">
+		<FormRef FormOID="Form.followup" OrderNumber="1" Mandatory="No" redcap:FormName="followup"/>
+	</StudyEventDef>
+	<StudyEventDef OID="Event.longterm_arm_1" Name="Longterm" Type="Common" Repeating="No" redcap:EventName="Longterm" redcap:UniqueEventName="longterm_arm_1" redcap:ArmNum="1" redcap:ArmName="Mother" redcap:DayOffset="365" redcap:OffsetMin="30" redcap:OffsetMax="60">
+		<FormRef FormOID="Form.baseline" OrderNumber="1" Mandatory="No" redcap:FormName="baseline"/>
+		<FormRef FormOID="Form.followup" OrderNumber="2" Mandatory="No" redcap:FormName="followup"/>
+	</StudyEventDef>
+	<StudyEventDef OID="Event.enrol_arm_2" Name="Enrol" Type="Common" Repeating="No" redcap:EventName="Enrol" redcap:UniqueEventName="enrol_arm_2" redcap:ArmNum="2" redcap:ArmName="Partner" redcap:DayOffset="0">
+		<FormRef FormOID="Form.demographics" OrderNumber="1" Mandatory="No" redcap:FormName="demographics"/>
+	</StudyEventDef>
+	<StudyEventDef OID="Event.followup_arm_2" Name="Follow-up" Type="Common" Repeating="No" redcap:EventName="Follow-up" redcap:UniqueEventName="followup_arm_2" redcap:ArmNum="2" redcap:ArmName="Partner" redcap:DayOffset="30">
+		<FormRef FormOID="Form.baseline" OrderNumber="2" Mandatory="No" redcap:FormName="baseline"/>
+		<FormRef FormOID="Form.followup" OrderNumber="1" Mandatory="No" redcap:FormName="followup"/>
+	</StudyEventDef>
+	<redcap:RepeatingInstruments>
+		<redcap:RepeatingInstrument redcap:UniqueEventName="baseline_arm_1" redcap:FormName="baseline" redcap:CustomLabel="[visit_date]"/>
+	</redcap:RepeatingInstruments>
+	<FormDef OID="Form.demographics" Name="Demographics" Repeating="No" redcap:FormName="demographics">
+		<ItemGroupRef ItemGroupOID="demographics.record_id" Mandatory="No"/>
+		<ItemGroupRef ItemGroupOID="demographics.dob" Mandatory="No"/>
+	</FormDef>
+	<FormDef OID="Form.baseline" Name="Baseline Visit" Repeating="No" redcap:FormName="baseline">
+		<ItemGroupRef ItemGroupOID="baseline.visit_date" Mandatory="No"/>
+	</FormDef>
+	<FormDef OID="Form.followup" Name="Follow-up" Repeating="No" redcap:FormName="followup">
+		<ItemGroupRef ItemGroupOID="followup.fu_date" Mandatory="No"/>
+	</FormDef>
+	<FormDef OID="Form.screening" Name="Screening" Repeating="No" redcap:FormName="screening">
+		<ItemGroupRef ItemGroupOID="screening.sc_intro" Mandatory="No"/>
+		<ItemGroupRef ItemGroupOID="screening.sc_int" Mandatory="No"/>
+		<ItemGroupRef ItemGroupOID="screening.sc_pain" Mandatory="No"/>
+		<ItemGroupRef ItemGroupOID="screening.em_embed" Mandatory="No"/>
+	</FormDef>
+	<ItemGroupDef OID="demographics.record_id" Name="Demographics" Repeating="No">
+		<ItemRef ItemOID="record_id" Mandatory="No" redcap:Variable="record_id"/>
+		<ItemRef ItemOID="first_name" Mandatory="No" redcap:Variable="first_name"/>
+		<ItemRef ItemOID="dob" Mandatory="No" redcap:Variable="dob"/>
+		<ItemRef ItemOID="sex" Mandatory="No" redcap:Variable="sex"/>
+		<ItemRef ItemOID="pregnant" Mandatory="No" redcap:Variable="pregnant"/>
+		<ItemRef ItemOID="consent" Mandatory="No" redcap:Variable="consent"/>
+	</ItemGroupDef>
+	<ItemGroupDef OID="demographics.dob" Name="Demographics (more)" Repeating="No">
+		<ItemRef ItemOID="notes" Mandatory="No" redcap:Variable="notes"/>
+	</ItemGroupDef>
+	<ItemGroupDef OID="baseline.visit_date" Name="Baseline Visit" Repeating="No">
+		<ItemRef ItemOID="visit_date" Mandatory="No" redcap:Variable="visit_date"/>
+		<ItemRef ItemOID="age" Mandatory="No" redcap:Variable="age"/>
+		<ItemRef ItemOID="height_cm" Mandatory="No" redcap:Variable="height_cm"/>
+		<ItemRef ItemOID="weight_kg" Mandatory="No" redcap:Variable="weight_kg"/>
+		<ItemRef ItemOID="bmi" Mandatory="No" redcap:Variable="bmi"/>
+		<ItemRef ItemOID="bmi_cat" Mandatory="No" redcap:Variable="bmi_cat"/>
+		<ItemRef ItemOID="smoker" Mandatory="No" redcap:Variable="smoker"/>
+		<ItemRef ItemOID="pack_years" Mandatory="No" redcap:Variable="pack_years"/>
+		<ItemRef ItemOID="symptoms" Mandatory="No" redcap:Variable="symptoms"/>
+		<ItemRef ItemOID="symptom_other" Mandatory="No" redcap:Variable="symptom_other"/>
+		<ItemRef ItemOID="risk_a" Mandatory="No" redcap:Variable="risk_a"/>
+		<ItemRef ItemOID="risk_b" Mandatory="No" redcap:Variable="risk_b"/>
+	</ItemGroupDef>
+	<ItemGroupDef OID="followup.fu_date" Name="Follow-up" Repeating="No">
+		<ItemRef ItemOID="fu_date" Mandatory="No" redcap:Variable="fu_date"/>
+		<ItemRef ItemOID="fu_weight" Mandatory="No" redcap:Variable="fu_weight"/>
+		<ItemRef ItemOID="weight_change" Mandatory="No" redcap:Variable="weight_change"/>
+		<ItemRef ItemOID="fu_summary" Mandatory="No" redcap:Variable="fu_summary"/>
+		<ItemRef ItemOID="fu_complications" Mandatory="No" redcap:Variable="fu_complications"/>
+		<ItemRef ItemOID="fu_details" Mandatory="No" redcap:Variable="fu_details"/>
+		<ItemRef ItemOID="fu_trend" Mandatory="No" redcap:Variable="fu_trend"/>
+		<ItemRef ItemOID="partner_note" Mandatory="No" redcap:Variable="partner_note"/>
+	</ItemGroupDef>
+
+	<ItemGroupDef OID="screening.sc_intro" Name="Screening" Repeating="No">
+		<ItemRef ItemOID="sc_intro" Mandatory="No" redcap:Variable="sc_intro"/>
+		<ItemRef ItemOID="sc_date" Mandatory="No" redcap:Variable="sc_date"/>
+		<ItemRef ItemOID="sc_dts" Mandatory="No" redcap:Variable="sc_dts"/>
+		<ItemRef ItemOID="sc_dmy" Mandatory="No" redcap:Variable="sc_dmy"/>
+		<ItemRef ItemOID="sc_time" Mandatory="No" redcap:Variable="sc_time"/>
+		<ItemRef ItemOID="sc_email" Mandatory="No" redcap:Variable="sc_email"/>
+		<ItemRef ItemOID="sc_sig" Mandatory="No" redcap:Variable="sc_sig"/>
+		<ItemRef ItemOID="sc_upload" Mandatory="No" redcap:Variable="sc_upload"/>
+	</ItemGroupDef>
+	<ItemGroupDef OID="screening.sc_int" Name="Screening numbers" Repeating="No">
+		<ItemRef ItemOID="sc_int" Mandatory="No" redcap:Variable="sc_int"/>
+		<ItemRef ItemOID="sc_float" Mandatory="No" redcap:Variable="sc_float"/>
+		<ItemRef ItemOID="sc_num" Mandatory="No" redcap:Variable="sc_num"/>
+		<ItemRef ItemOID="sc_num1" Mandatory="No" redcap:Variable="sc_num1"/>
+		<ItemRef ItemOID="sc_num2" Mandatory="No" redcap:Variable="sc_num2"/>
+		<ItemRef ItemOID="sc_score" Mandatory="No" redcap:Variable="sc_score"/>
+		<ItemRef ItemOID="sc_total" Mandatory="No" redcap:Variable="sc_total"/>
+		<ItemRef ItemOID="sc_mean" Mandatory="No" redcap:Variable="sc_mean"/>
+		<ItemRef ItemOID="sc_code" Mandatory="No" redcap:Variable="sc_code"/>
+		<ItemRef ItemOID="sc_flag" Mandatory="No" redcap:Variable="sc_flag"/>
+		<ItemRef ItemOID="sc_cur" Mandatory="No" redcap:Variable="sc_cur"/>
+	</ItemGroupDef>
+	<ItemGroupDef OID="screening.sc_pain" Name="Screening matrix and tags" Repeating="No">
+		<ItemRef ItemOID="sc_pain" Mandatory="No" redcap:Variable="sc_pain"/>
+		<ItemRef ItemOID="sc_sleep" Mandatory="No" redcap:Variable="sc_sleep"/>
+		<ItemRef ItemOID="sc_flags" Mandatory="No" redcap:Variable="sc_flags"/>
+		<ItemRef ItemOID="sc_agree" Mandatory="No" redcap:Variable="sc_agree"/>
+		<ItemRef ItemOID="sc_comments" Mandatory="No" redcap:Variable="sc_comments"/>
+		<ItemRef ItemOID="sc_hidden" Mandatory="No" redcap:Variable="sc_hidden"/>
+		<ItemRef ItemOID="sc_setval" Mandatory="No" redcap:Variable="sc_setval"/>
+		<ItemRef ItemOID="sc_img" Mandatory="No" redcap:Variable="sc_img"/>
+		<ItemRef ItemOID="sc_table" Mandatory="No" redcap:Variable="sc_table"/>
+		<ItemRef ItemOID="sc_ghost" Mandatory="No" redcap:Variable="sc_ghost"/>
+		<ItemRef ItemOID="sc_fmt_only" Mandatory="No" redcap:Variable="sc_fmt_only"/>
+		<ItemRef ItemOID="sc_media_video" Mandatory="No" redcap:Variable="sc_media_video"/>
+		<ItemRef ItemOID="sc_media_image" Mandatory="No" redcap:Variable="sc_media_image"/>
+	</ItemGroupDef>
+	<ItemGroupDef OID="screening.em_embed" Name="Screening field embedding" Repeating="No">
+		<ItemRef ItemOID="em_host" Mandatory="No" redcap:Variable="em_host"/>
+		<ItemRef ItemOID="em_pick" Mandatory="No" redcap:Variable="em_pick"/>
+		<ItemRef ItemOID="em_other_text" Mandatory="No" redcap:Variable="em_other_text"/>
+		<ItemRef ItemOID="em_rating" Mandatory="No" redcap:Variable="em_rating"/>
+		<ItemRef ItemOID="em_note_host" Mandatory="No" redcap:Variable="em_note_host"/>
+		<ItemRef ItemOID="em_note_target" Mandatory="No" redcap:Variable="em_note_target"/>
+		<ItemRef ItemOID="em_header_host" Mandatory="No" redcap:Variable="em_header_host"/>
+		<ItemRef ItemOID="em_header_target" Mandatory="No" redcap:Variable="em_header_target"/>
+		<ItemRef ItemOID="em_choice_target" Mandatory="No" redcap:Variable="em_choice_target"/>
+		<ItemRef ItemOID="em_ghost_host" Mandatory="No" redcap:Variable="em_ghost_host"/>
+	</ItemGroupDef>
+
+	<ItemDef OID="record_id" Name="record_id" DataType="text" Length="999" redcap:Variable="record_id" redcap:FieldType="text">
+		<Question><TranslatedText>Record ID</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="first_name" Name="first_name" DataType="text" Length="999" redcap:Variable="first_name" redcap:FieldType="text">
+		<Question><TranslatedText>First name</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="dob" Name="dob" DataType="date" Length="999" redcap:Variable="dob" redcap:FieldType="text" redcap:TextValidationType="date_ymd">
+		<Question><TranslatedText>Date of birth</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sex" Name="sex" DataType="text" Length="1" redcap:Variable="sex" redcap:FieldType="radio">
+		<Question><TranslatedText>Sex</TranslatedText></Question>
+		<CodeListRef CodeListOID="sex.choices"/>
+	</ItemDef>
+	<ItemDef OID="pregnant" Name="pregnant" DataType="boolean" Length="1" redcap:Variable="pregnant" redcap:FieldType="yesno" redcap:BranchingLogic="[sex] = &quot;2&quot; and [age] &gt;= 12 and [age] &lt;= 55">
+		<Question><TranslatedText>Is the participant pregnant?</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="consent" Name="consent" DataType="boolean" Length="1" redcap:Variable="consent" redcap:FieldType="yesno" redcap:BranchingLogic="[age] &gt;= 18" redcap:FieldAnnotation="@DEFAULT='1'">
+		<Question><TranslatedText>Adult consent obtained?</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="notes" Name="notes" DataType="text" Length="999" redcap:Variable="notes" redcap:FieldType="notes">
+		<Question><TranslatedText>Notes for [first_name]</TranslatedText></Question>
+	</ItemDef>
+
+	<ItemDef OID="visit_date" Name="visit_date" DataType="date" Length="999" redcap:Variable="visit_date" redcap:FieldType="text" redcap:TextValidationType="date_ymd" redcap:FieldAnnotation="@TODAY">
+		<Question><TranslatedText>Visit date</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="age" Name="age" DataType="integer" Length="999" redcap:Variable="age" redcap:FieldType="calc" redcap:Calculation="rounddown(datediff([dob], [visit_date], &quot;y&quot;, true))">
+		<Question><TranslatedText>Age (years)</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="height_cm" Name="height_cm" DataType="float" Length="999" redcap:Variable="height_cm" redcap:FieldType="text">
+		<Question><TranslatedText>Height (cm)</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="weight_kg" Name="weight_kg" DataType="float" Length="999" redcap:Variable="weight_kg" redcap:FieldType="text">
+		<Question><TranslatedText>Weight (kg)</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="bmi" Name="bmi" DataType="float" Length="999" redcap:Variable="bmi" redcap:FieldType="calc" redcap:Calculation="round([weight_kg] / (([height_cm]/100)*([height_cm]/100)), 1)">
+		<Question><TranslatedText>BMI</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="bmi_cat" Name="bmi_cat" DataType="text" Length="999" redcap:Variable="bmi_cat" redcap:FieldType="text" redcap:FieldAnnotation="@CALCTEXT(if([bmi] &gt;= 30, 'Obese', if([bmi] &gt;= 25, 'Overweight', 'Healthy')))">
+		<Question><TranslatedText>BMI category</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="smoker" Name="smoker" DataType="boolean" Length="1" redcap:Variable="smoker" redcap:FieldType="yesno" redcap:BranchingLogic="[age] &gt;= 16">
+		<Question><TranslatedText>Current or former smoker?</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="pack_years" Name="pack_years" DataType="float" Length="999" redcap:Variable="pack_years" redcap:FieldType="text" redcap:BranchingLogic="[smoker] = '1' and [consent] = '1'">
+		<Question><TranslatedText>Pack-years</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="symptoms" Name="symptoms" DataType="text" Length="1" redcap:Variable="symptoms" redcap:FieldType="checkbox">
+		<Question><TranslatedText>Symptoms reported</TranslatedText></Question>
+		<CodeListRef CodeListOID="symptoms.choices"/>
+	</ItemDef>
+	<ItemDef OID="symptom_other" Name="symptom_other" DataType="text" Length="999" redcap:Variable="symptom_other" redcap:FieldType="text" redcap:BranchingLogic="[symptoms(99)] = '1'">
+		<Question><TranslatedText>Specify other symptom</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="risk_a" Name="risk_a" DataType="text" Length="999" redcap:Variable="risk_a" redcap:FieldType="text" redcap:BranchingLogic="[risk_b] = '1'">
+		<Question><TranslatedText>Risk A (deliberate circular branching demo)</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="risk_b" Name="risk_b" DataType="text" Length="999" redcap:Variable="risk_b" redcap:FieldType="text" redcap:BranchingLogic="[risk_a] = '1' and [smoking_status] = '1'">
+		<Question><TranslatedText>Risk B (references undefined field smoking_status)</TranslatedText></Question>
+	</ItemDef>
+
+	<ItemDef OID="fu_date" Name="fu_date" DataType="date" Length="999" redcap:Variable="fu_date" redcap:FieldType="text" redcap:TextValidationType="date_ymd">
+		<Question><TranslatedText>Follow-up date</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="fu_weight" Name="fu_weight" DataType="float" Length="999" redcap:Variable="fu_weight" redcap:FieldType="text">
+		<Question><TranslatedText>Follow-up weight (kg); baseline was [weight_kg] kg</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="weight_change" Name="weight_change" DataType="float" Length="999" redcap:Variable="weight_change" redcap:FieldType="calc" redcap:Calculation="[fu_weight] - [baseline_arm_1][weight_kg]">
+		<Question><TranslatedText>Weight change (kg)</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="fu_summary" Name="fu_summary" DataType="text" Length="999" redcap:Variable="fu_summary" redcap:FieldType="descriptive">
+		<Question><TranslatedText>Summary: BMI was [bmi] at baseline; change is [weight_change] kg.</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="fu_complications" Name="fu_complications" DataType="boolean" Length="1" redcap:Variable="fu_complications" redcap:FieldType="yesno" redcap:BranchingLogic="[weight_change] &lt; -5 or [symptoms(1)] = '1'">
+		<Question><TranslatedText>Any complications?</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="fu_details" Name="fu_details" DataType="text" Length="999" redcap:Variable="fu_details" redcap:FieldType="notes" redcap:BranchingLogic="[fu_complications] = '1'">
+		<Question><TranslatedText>Describe complications</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="fu_trend" Name="fu_trend" DataType="float" Length="999" redcap:Variable="fu_trend" redcap:FieldType="calc" redcap:BranchingLogic="[event-name] = 'followup_arm_1'" redcap:Calculation="[fu_weight] - [fu_weight][previous-instance]">
+		<Question><TranslatedText>Weight change since previous follow-up (repeating event, smart variables)</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="partner_note" Name="partner_note" DataType="text" Length="999" redcap:Variable="partner_note" redcap:FieldType="text" redcap:BranchingLogic="[enrol_arm_2][consent] = '1'">
+		<Question><TranslatedText>Partner note (cross-arm reference)</TranslatedText></Question>
+	</ItemDef>
+
+	<ItemDef OID="sc_intro" Name="sc_intro" DataType="text" Length="999" redcap:Variable="sc_intro" redcap:FieldType="descriptive" redcap:BranchingLogic="[demographics_complete] = '2'" redcap:SectionHeader="Screening for [first_name] (born [dob])">
+		<Question><TranslatedText>Hello [user-fullname] ([user-role-label]). Record [record-name], event [event-label]. Sex code [sex:value], photo [sc_sig:inline]. Queue: [survey-queue-url]</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_date" Name="sc_date" DataType="datetime" Length="999" redcap:Variable="sc_date" redcap:FieldType="text" redcap:TextValidationType="datetime_dmy" redcap:FieldAnnotation="@TODAY-SERVER" redcap:RequiredField="y" redcap:Identifier="y">
+		<Question><TranslatedText>Screening date and time</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_dts" Name="sc_dts" DataType="partialDatetime" Length="999" redcap:Variable="sc_dts" redcap:FieldType="text" redcap:TextValidationType="datetime_seconds_dmy">
+		<Question><TranslatedText>Timestamp with seconds</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_dmy" Name="sc_dmy" DataType="date" Length="999" redcap:Variable="sc_dmy" redcap:FieldType="text" redcap:TextValidationType="date_dmy" redcap:FieldAnnotation="@CALCDATE([dob], 18, 'y')">
+		<Question><TranslatedText>Eighteenth birthday</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_time" Name="sc_time" DataType="partialTime" Length="999" redcap:Variable="sc_time" redcap:FieldType="text" redcap:TextValidationType="time">
+		<Question><TranslatedText>Time of day</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_email" Name="sc_email" DataType="text" Length="999" redcap:Variable="sc_email" redcap:FieldType="text" redcap:TextValidationType="email" redcap:FieldAnnotation="@PLACEHOLDER='name@example.org' @CHARLIMIT=80" redcap:FieldNote="Contact for [first_name]" redcap:RequiredField="y" redcap:Identifier="y">
+		<Question><TranslatedText>Contact email</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_sig" Name="sc_sig" DataType="text" Length="999" redcap:Variable="sc_sig" redcap:FieldType="file" redcap:TextValidationType="signature" redcap:FieldAnnotation="@HIDEBUTTON">
+		<Question><TranslatedText>Signature</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_upload" Name="sc_upload" DataType="text" Length="999" redcap:Variable="sc_upload" redcap:FieldType="file" redcap:FieldAnnotation="@HIDE-BUTTON">
+		<Question><TranslatedText>Supporting document</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_int" Name="sc_int" DataType="integer" Length="999" redcap:Variable="sc_int" redcap:FieldType="text" redcap:TextValidationType="int">
+		<Question><TranslatedText>Whole number</TranslatedText></Question>
+		<RangeCheck Comparator="GE" SoftHard="Soft"><CheckValue>0</CheckValue><ErrorMessage><TranslatedText>Should be 0 or more</TranslatedText></ErrorMessage></RangeCheck>
+	</ItemDef>
+	<ItemDef OID="sc_float" Name="sc_float" DataType="float" Length="999" redcap:Variable="sc_float" redcap:FieldType="text" redcap:TextValidationType="float">
+		<Question><TranslatedText>Decimal number</TranslatedText></Question>
+		<RangeCheck Comparator="LE" SoftHard="Hard"><CheckValue>300</CheckValue><ErrorMessage><TranslatedText>Must be 300 or less</TranslatedText></ErrorMessage></RangeCheck>
+	</ItemDef>
+	<ItemDef OID="sc_num" Name="sc_num" DataType="float" Length="999" redcap:Variable="sc_num" redcap:FieldType="text" redcap:TextValidationType="number">
+		<Question><TranslatedText>Number</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_num1" Name="sc_num1" DataType="float" Length="999" redcap:Variable="sc_num1" redcap:FieldType="text" redcap:TextValidationType="number_1dp" redcap:SignificantDigits="1">
+		<Question><TranslatedText>Number (1dp)</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_num2" Name="sc_num2" DataType="float" Length="999" redcap:Variable="sc_num2" redcap:FieldType="text" redcap:TextValidationType="number_2dp">
+		<Question><TranslatedText>Number (2dp)</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_score" Name="sc_score" DataType="integer" Length="999" redcap:Variable="sc_score" redcap:FieldType="slider" redcap:BranchingLogic="[sex] &lt;&gt; '1'&#10;and [sc_int] != ''&#10;and [age] &gt;= 18" redcap:SliderLabels="Low|Medium|High">
+		<Question><TranslatedText>Score</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_total" Name="sc_total" DataType="float" Length="999" redcap:Variable="sc_total" redcap:FieldType="calc" redcap:Calculation="sum([sc_int], [sc_float], abs([weight_change]))">
+		<Question><TranslatedText>Total</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_mean" Name="sc_mean" DataType="float" Length="999" redcap:Variable="sc_mean" redcap:FieldType="calc" redcap:Calculation="mean([sc_int], [sc_num], max([sc_num1], [sc_num2]))">
+		<Question><TranslatedText>Mean</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_code" Name="sc_code" DataType="text" Length="999" redcap:Variable="sc_code" redcap:FieldType="calc" redcap:Calculation="concat(left([first_name], 1), mid([first_name], 2, 3), right([record_id], 2), trim([sc_email]))">
+		<Question><TranslatedText>Code</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_flag" Name="sc_flag" DataType="integer" Length="999" redcap:Variable="sc_flag" redcap:FieldType="calc" redcap:Calculation="if(contains([sc_comments], 'x') or length([sc_email]) &gt; 5, roundup([sc_float]), 0)">
+		<Question><TranslatedText>Flag</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_cur" Name="sc_cur" DataType="float" Length="999" redcap:Variable="sc_cur" redcap:FieldType="calc" redcap:Calculation="[fu_weight][current-instance] - [sc_float] + [ghost_calc]">
+		<Question><TranslatedText>Current instance minus decimal (repeating)</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_pain" Name="sc_pain" DataType="text" Length="999" redcap:Variable="sc_pain" redcap:FieldType="select" redcap:FieldAnnotation="@HIDECHOICE='3'" redcap:SectionHeader="Pain for [first_name]" redcap:CustomAlignment="RH" redcap:MatrixGroupName="pain_grid">
+		<Question><TranslatedText>Pain</TranslatedText></Question>
+		<CodeListRef CodeListOID="pain.choices"/>
+	</ItemDef>
+	<ItemDef OID="sc_sleep" Name="sc_sleep" DataType="text" Length="999" redcap:Variable="sc_sleep" redcap:FieldType="radio" redcap:FieldAnnotation="@IF([sex] = '2', @READONLY, @HIDDEN)" redcap:CustomAlignment="RH" redcap:MatrixGroupName="pain_grid">
+		<Question><TranslatedText>Sleep</TranslatedText></Question>
+		<CodeListRef CodeListOID="pain.choices"/>
+	</ItemDef>
+	<ItemDef OID="sc_flags" Name="sc_flags" DataType="text" Length="999" redcap:Variable="sc_flags" redcap:FieldType="checkbox" redcap:FieldAnnotation="@NONEOFTHEABOVE='99' @NONEOFTHE='99' @NOMISSING">
+		<Question><TranslatedText>Flags</TranslatedText></Question>
+		<CodeListRef CodeListOID="flags.choices"/>
+	</ItemDef>
+	<ItemDef OID="sc_agree" Name="sc_agree" DataType="text" Length="999" redcap:Variable="sc_agree" redcap:FieldType="radio" redcap:BranchingLogic="[symptoms(99)] = '1' or [sc_flags(2)] = '1'" redcap:CustomAlignment="LH" redcap:StopActions="2">
+		<Question><TranslatedText>Agree to continue?</TranslatedText></Question>
+		<CodeListRef CodeListOID="agree.choices"/>
+	</ItemDef>
+	<ItemDef OID="sc_comments" Name="sc_comments" DataType="text" Length="999" redcap:Variable="sc_comments" redcap:FieldType="textarea" redcap:FieldAnnotation="@READONLY">
+		<Question><TranslatedText>Comments</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_hidden" Name="sc_hidden" DataType="text" Length="999" redcap:Variable="sc_hidden" redcap:FieldType="text" redcap:FieldAnnotation="@HIDDEN @HIDDEN-FORM @HIDDEN-SURVEY @HIDDEN-PDF @HIDDEN_SURVEY">
+		<Question><TranslatedText>Hidden everywhere</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_setval" Name="sc_setval" DataType="text" Length="999" redcap:Variable="sc_setval" redcap:FieldType="text" redcap:FieldAnnotation="@SETVALUE='[bmi_cat]'">
+		<Question><TranslatedText>Set from another field</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_img" Name="sc_img" DataType="text" Length="999" redcap:Variable="sc_img" redcap:FieldType="descriptive" redcap:FieldAnnotation="@INLINE='sc_sig'">
+		<Question><TranslatedText>Inline image</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_table" Name="sc_table" DataType="text" Length="999" redcap:Variable="sc_table" redcap:FieldType="descriptive" redcap:FieldAnnotation="@INSTANCETABLE='followup' @INSTANCETABLE-PAGESIZE=5 @INSTANCETABLE-SORTCOL=1 @INSTANCETABLE_HIDEFORMSTATUS @INSTANCETABLE_HIDECHOICEVALUES @INSTANCETABLE_VARLIST='fu_date,fu_weight'">
+		<Question><TranslatedText>First [fu_weight][first-instance], last [fu_weight][last-instance]</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_ghost" Name="sc_ghost" DataType="text" Length="999" redcap:Variable="sc_ghost" redcap:FieldType="text" redcap:BranchingLogic="[nonexistent_gate] = '1'" redcap:FieldAnnotation="@DEFAULT='[missing_default]'" redcap:SectionHeader="Header with [missing_header]">
+		<Question><TranslatedText>Piped [missing_pipe]</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_fmt_only" Name="sc_fmt_only" DataType="text" Length="999" redcap:Variable="sc_fmt_only" redcap:FieldType="text">
+		<Question><FormattedTranslatedText>&lt;b&gt;Formatted-only&lt;/b&gt; label</FormattedTranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_media_video" Name="sc_media_video" DataType="text" Length="999" redcap:Variable="sc_media_video" redcap:FieldType="descriptive" redcap:VideoUrl="https://example.org/videos/intro" redcap:VideoDisplayInline="Y">
+		<Question><TranslatedText>Intro video</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="sc_media_image" Name="sc_media_image" DataType="text" Length="999" redcap:Variable="sc_media_image" redcap:FieldType="descriptive" redcap:InlineImage="consent_diagram.png">
+		<Question><TranslatedText>Consent diagram</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="em_host" Name="em_host" DataType="text" Length="999" redcap:Variable="em_host" redcap:FieldType="text">
+		<Question><TranslatedText>Mood check. Rating: {em_rating:icons}. Other detail: {em_other_text}</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="em_pick" Name="em_pick" DataType="text" Length="2" redcap:Variable="em_pick" redcap:FieldType="radio">
+		<Question><TranslatedText>Mood category</TranslatedText></Question>
+		<CodeListRef CodeListOID="em_pick.choices"/>
+	</ItemDef>
+	<ItemDef OID="em_other_text" Name="em_other_text" DataType="text" Length="999" redcap:Variable="em_other_text" redcap:FieldType="text" redcap:BranchingLogic="[em_pick] = '99'">
+		<Question><TranslatedText>Specify other mood</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="em_rating" Name="em_rating" DataType="text" Length="1" redcap:Variable="em_rating" redcap:FieldType="radio">
+		<Question><TranslatedText>Rating</TranslatedText></Question>
+		<CodeListRef CodeListOID="em_rating.choices"/>
+	</ItemDef>
+	<ItemDef OID="em_note_host" Name="em_note_host" DataType="text" Length="999" redcap:Variable="em_note_host" redcap:FieldType="text" redcap:FieldNote="Answer for the target: {em_note_target}">
+		<Question><TranslatedText>Note host</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="em_note_target" Name="em_note_target" DataType="text" Length="999" redcap:Variable="em_note_target" redcap:FieldType="text">
+		<Question><TranslatedText>Note target</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="em_header_host" Name="em_header_host" DataType="text" Length="999" redcap:Variable="em_header_host" redcap:FieldType="text" redcap:SectionHeader="Rate: {em_header_target}">
+		<Question><TranslatedText>Header host</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="em_header_target" Name="em_header_target" DataType="text" Length="999" redcap:Variable="em_header_target" redcap:FieldType="text">
+		<Question><TranslatedText>Header target</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="em_choice_target" Name="em_choice_target" DataType="text" Length="999" redcap:Variable="em_choice_target" redcap:FieldType="text">
+		<Question><TranslatedText>Choice target</TranslatedText></Question>
+	</ItemDef>
+	<ItemDef OID="em_ghost_host" Name="em_ghost_host" DataType="text" Length="999" redcap:Variable="em_ghost_host" redcap:FieldType="text">
+		<Question><TranslatedText>Ghost embed: {em_missing_target}</TranslatedText></Question>
+	</ItemDef>
+
+	<CodeList OID="sex.choices" Name="sex" DataType="text">
+		<CodeListItem CodedValue="1"><Decode><TranslatedText>Male</TranslatedText></Decode></CodeListItem>
+		<CodeListItem CodedValue="2"><Decode><TranslatedText>Female</TranslatedText></Decode></CodeListItem>
+	</CodeList>
+	<CodeList OID="symptoms.choices" Name="symptoms" DataType="text" redcap:Variable="symptoms" redcap:CheckboxChoices="1, Cough | 99, Other">
+		<CodeListItem CodedValue="1"><Decode><TranslatedText>Cough</TranslatedText></Decode></CodeListItem>
+		<CodeListItem CodedValue="99"><Decode><TranslatedText>Other</TranslatedText></Decode></CodeListItem>
+	</CodeList>
+	<CodeList OID="pain.choices" Name="pain" DataType="text">
+		<CodeListItem CodedValue="1"><Decode><TranslatedText>None</TranslatedText></Decode></CodeListItem>
+		<CodeListItem CodedValue="2"><Decode><TranslatedText>Some</TranslatedText></Decode></CodeListItem>
+		<CodeListItem CodedValue="3"><Decode><TranslatedText>Severe</TranslatedText></Decode></CodeListItem>
+	</CodeList>
+	<CodeList OID="flags.choices" Name="flags" DataType="text" redcap:Variable="sc_flags" redcap:CheckboxChoices="1, Red | 2, Amber | 99, None of the above">
+		<CodeListItem CodedValue="1"><Decode><TranslatedText>Red</TranslatedText></Decode></CodeListItem>
+		<CodeListItem CodedValue="2"><Decode><TranslatedText>Amber</TranslatedText></Decode></CodeListItem>
+		<CodeListItem CodedValue="99"><Decode><TranslatedText>None of the above</TranslatedText></Decode></CodeListItem>
+	</CodeList>
+	<CodeList OID="agree.choices" Name="agree" DataType="text">
+		<CodeListItem CodedValue="1"><Decode><TranslatedText>Yes</TranslatedText></Decode></CodeListItem>
+		<CodeListItem CodedValue="2"><Decode><TranslatedText>No</TranslatedText></Decode></CodeListItem>
+	</CodeList>
+	<CodeList OID="em_pick.choices" Name="em_pick" DataType="text">
+		<CodeListItem CodedValue="1"><Decode><TranslatedText>Calm</TranslatedText></Decode></CodeListItem>
+		<CodeListItem CodedValue="99"><Decode><TranslatedText>Other: {em_choice_target}</TranslatedText></Decode></CodeListItem>
+	</CodeList>
+	<CodeList OID="em_rating.choices" Name="em_rating" DataType="text">
+		<CodeListItem CodedValue="1"><Decode><TranslatedText>Low</TranslatedText></Decode></CodeListItem>
+		<CodeListItem CodedValue="2"><Decode><TranslatedText>High</TranslatedText></Decode></CodeListItem>
+	</CodeList>
+	<redcap:FormDisplayLogicConditionsGroup>
+		<redcap:FormDisplayLogicConditions redcap:apply_to_data_entry="1" redcap:apply_to_survey="0" redcap:apply_to_mycap="0" redcap:control_condition="[consent] = '1'" redcap:forms_events="baseline_arm_1:screening,followup_arm_1:followup"/>
+		<redcap:FormDisplayLogicConditions redcap:apply_to_data_entry="1" redcap:apply_to_survey="1" redcap:apply_to_mycap="0" redcap:control_condition="[demographics_complete] = '2' and [undefined_gate] = '1'" redcap:forms_events="baseline_arm_1:baseline"/>
+	</redcap:FormDisplayLogicConditionsGroup>
+	<!-- SYNTHETIC logic sources for testing: element/attribute names are guesses, not a verified REDCap export format. -->
+	<redcap:AlertsGroup>
+		<redcap:Alert redcap:AlertTitle="Synthetic consent alert" redcap:AlertCondition="[consent] = '1' and [record_id] != ''" redcap:AlertMessage="Consent recorded"/>
+	</redcap:AlertsGroup>
+	<redcap:SurveyQueueGroup>
+		<redcap:SurveyQueueItem redcap:Name="Synthetic follow-up queue" redcap:ActiveConditionLogic="[consent] = '1'"/>
+	</redcap:SurveyQueueGroup>
+</MetaDataVersion>
+</Study>
+</ODM>
