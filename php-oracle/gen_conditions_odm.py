@@ -7,7 +7,7 @@ out = ['<?xml version="1.0" encoding="UTF-8" ?>',
  '<ODM xmlns="http://www.cdisc.org/ns/odm/v1.3" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:redcap="https://projectredcap.org" ODMVersion="1.3.1" FileOID="000-00-0000" FileType="Snapshot" Description="Oracle" AsOfDateTime="2026-01-01T00:00:00" CreationDateTime="2026-01-01T00:00:00" SourceSystem="REDCap" SourceSystemVersion="16.0.56">',
  '<Study OID="Project.ORACLE"><GlobalVariables><StudyName>Oracle</StudyName><StudyDescription>Oracle</StudyDescription><ProtocolName>Oracle</ProtocolName></GlobalVariables>',
  '<MetaDataVersion OID="Metadata.ORACLE" Name="Oracle" redcap:RecordIdField="record_id"><Protocol>']
-for i, (n, u) in enumerate(events, 1):
+for i, (_n, u) in enumerate(events, 1):
     out.append(f'<StudyEventRef StudyEventOID="Event.{u}" OrderNumber="{i}" Mandatory="No"/>')
 out.append('</Protocol>')
 for i, (n, u) in enumerate(events):

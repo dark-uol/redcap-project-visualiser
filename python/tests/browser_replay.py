@@ -6,7 +6,6 @@ unknown (the module declines, with the reason), page error (REDCap's JavaScript 
 """
 
 from collections import Counter
-from typing import Dict, List, Tuple
 
 from redcap_display.browser_page import BrowserProject, _page_calcdate, build_page, piped_environment, piped_smart
 from redcap_display.visibility import build_model
@@ -18,7 +17,7 @@ ENVIRONMENT_SMART = ("user-name", "project-id", "redcap-version", "is-form", "is
 BASE_URL = "http://localhost/work/"
 
 
-def plain_environment(smart: Dict[str, str]) -> Dict[str, str]:
+def plain_environment(smart: dict[str, str]) -> dict[str, str]:
     """The environment smart variables of a recorded page, as plain values (what ``Engine`` and ``piped_environment`` take): the vector file
     holds them as the page does, a text quoted (``'alice'``) and a number bare (``1``); the quotes are taken off the text."""
     plain = {}
@@ -48,12 +47,12 @@ def noon(data) -> str:
     return data["today"] + " 12:00:00"
 
 
-def saved_instances(record) -> Dict[Tuple[str, str], List[int]]:
+def saved_instances(record) -> dict[tuple[str, str], list[int]]:
     """``{(event, form): sorted instance numbers}`` of a recorded record's repeating rows."""
     return {(event, form): sorted(int(number) for number in numbered) for event, forms in record["repeat"].items() for form, numbered in forms.items()}
 
 
-def replay(data=None, build=False, vectors_file: str = "redcap_browser_vectors.json") -> Tuple[Counter, List[dict]]:
+def replay(data=None, build=False, vectors_file: str = "redcap_browser_vectors.json") -> tuple[Counter, list[dict]]:
     """``build``: give the module pages it builds from the records (``browser_page``), not the inputs REDCap rendered."""
     data = data or load(vectors_file)
     fields = {name: BrowserField(info["form"], info["type"], info["validation"] or "", tuple(info.get("codes", []))) for name, info in data["fields"].items()}
@@ -66,7 +65,7 @@ def replay(data=None, build=False, vectors_file: str = "redcap_browser_vectors.j
     project = project_of(vectors_file)
     records = {name: {"values": record["events"], "instances": record["repeat"]} for name, record in spec_records.items()}
     tally: Counter = Counter()
-    rows: List[dict] = []
+    rows: list[dict] = []
     for page_data in data["pages"]:
         # One page object per page: evaluation only reads it (``mode`` is set for each result below, nothing is written back into the inputs).
         page = BrowserPage(
@@ -76,7 +75,10 @@ def replay(data=None, build=False, vectors_file: str = "redcap_browser_vectors.j
             longitudinal=bool(project.model.events),
         )
         if build:
-            page = build_page(project, records[page_data["record"]], page_data["event"], page_data["form"], page_data["instance"], today=data["today"], now=noon(data), smart=page_data.get("smart"), record_name=page_data["record"])
+            page = build_page(
+                project, records[page_data["record"]], page_data["event"], page_data["form"], page_data["instance"],
+                today=data["today"], now=noon(data), smart=page_data.get("smart"), record_name=page_data["record"],
+            )
         for result in page_data["results"]:
             calculation = result["kind"] != "branching"
             page.mode = "calculation" if calculation else "branching"
@@ -95,8 +97,13 @@ def replay(data=None, build=False, vectors_file: str = "redcap_browser_vectors.j
             else:
                 verdict = "match" if stored(outcome, result["kind"] == "calc") == result["value"] else "MISMATCH"
             tally[verdict] += 1
-            rows.append({"record": page_data["record"], "form": page_data["form"], "field": result["field"], "verdict": verdict, "logic": logic, "kind": result["kind"], "event": page_data["event"], "instance": page_data["instance"], "reason": outcome.reason,
-                         "expected": result.get("shown", result.get("value")), "got": (shown(outcome) if not calculation else stored(outcome, result["kind"] == "calc"))})
+            rows.append(
+                {
+                    "record": page_data["record"], "form": page_data["form"], "field": result["field"], "verdict": verdict, "logic": logic,
+                    "kind": result["kind"], "event": page_data["event"], "instance": page_data["instance"], "reason": outcome.reason,
+                    "expected": result.get("shown", result.get("value")), "got": shown(outcome) if not calculation else stored(outcome, result["kind"] == "calc"),
+                }
+            )
     return tally, rows
 
 
@@ -115,7 +122,7 @@ if __name__ == "__main__":
         print(Counter(row["reason"] for row in details if row["verdict"] == "unknown").most_common(40))
 
 
-def replay_pages(data=None, vectors_file: str = "redcap_browser_vectors.json") -> Tuple[Counter, List[dict]]:
+def replay_pages(data=None, vectors_file: str = "redcap_browser_vectors.json") -> tuple[Counter, list[dict]]:
     """The whole page at once, as the engine does it (calculations chained), against REDCap's results; and the built inputs against REDCap's."""
     from redcap_display.browser_page import evaluate_page
 
@@ -124,7 +131,7 @@ def replay_pages(data=None, vectors_file: str = "redcap_browser_vectors.json") -
     spec_records = {record["name"]: record for record in data["records"]}
     records = {name: {"values": record["events"], "instances": record["repeat"]} for name, record in spec_records.items()}
     tally: Counter = Counter()
-    rows: List[dict] = []
+    rows: list[dict] = []
     for page_data in data["pages"]:
         saved = saved_instances(spec_records[page_data["record"]])
         environment = {**plain_environment(page_data["smart"]), "redcap-base-url": BASE_URL}  # where REDCap runs: the caller's to supply
@@ -134,7 +141,10 @@ def replay_pages(data=None, vectors_file: str = "redcap_browser_vectors.json") -
                 tally["smart supplied"] += 1
                 continue
             tally["smart match" if smart.get(name) == text else "smart DIFFER"] += 1
-        page = build_page(project, records[page_data["record"]], page_data["event"], page_data["form"], page_data["instance"], today=data["today"], now=noon(data), smart=smart, record_name=page_data["record"])
+        page = build_page(
+            project, records[page_data["record"]], page_data["event"], page_data["form"], page_data["instance"],
+            today=data["today"], now=noon(data), smart=smart, record_name=page_data["record"],
+        )
         for hf in set(page_data["inputs"]) | set(page.inputs):
             expected, built = page_data["inputs"].get(hf, {}), page.inputs.get(hf, {})
             for name in set(expected) | set(built):

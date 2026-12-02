@@ -58,13 +58,13 @@ class OneEventOfAClassicProject(unittest.TestCase):
         for event in (CLASSIC, None, ""):
             for name, text in expected.items():
                 with self.subTest(name=name, event=event):
-                    self.assertEqual(state_of(None, "[%s] = '%s'" % (name, text), complete(event=event)), "shown")
-                    self.assertEqual(state_of(None, "[%s] <> '%s'" % (name, text), complete(event=event)), "hidden")
+                    self.assertEqual(state_of(None, f"[{name}] = '{text}'", complete(event=event)), "shown")
+                    self.assertEqual(state_of(None, f"[{name}] <> '{text}'", complete(event=event)), "hidden")
 
     def test_names_that_are_no_smart_variable_here_are_declined(self):
         for name in ("arm-name", "is-instance", "event-id"):
             with self.subTest(name=name):
-                self.assertEqual(state_of(None, "[%s] = ''" % name, complete()), "unknown")
+                self.assertEqual(state_of(None, f"[{name}] = ''", complete()), "unknown")
 
     def test_the_event_id_is_the_installations(self):
         context = complete(values={CLASSIC: {"[event-id]": "7"}})
@@ -98,8 +98,8 @@ class InstanceSmartVariables(unittest.TestCase):
     def test_first_and_last_instance_of_a_form_that_does_not_repeat_are_one(self):
         for name in ("first-instance", "last-instance"):
             with self.subTest(name=name):
-                self.assertEqual(state_of(None, "[%s] = 1" % name, complete()), "shown")
-                self.assertEqual(state_of(None, "[%s] = ''" % name, complete()), "hidden")
+                self.assertEqual(state_of(None, f"[{name}] = 1", complete()), "shown")
+                self.assertEqual(state_of(None, f"[{name}] = ''", complete()), "hidden")
 
     def test_first_and_last_instance_are_the_saved_ones_also_when_exploring(self):
         instances = {CLASSIC: {"rep": {"2": {"rv": "x"}, "5": {"rv": "y"}}}}
@@ -112,7 +112,7 @@ class InstanceSmartVariables(unittest.TestCase):
     def test_the_neighbouring_instance_of_a_field_that_does_not_repeat_is_blank(self):
         for name in ("previous-instance", "next-instance"):
             with self.subTest(name=name):
-                self.assertEqual(state_of(None, "[a][%s] = ''" % name, complete()), "shown")
+                self.assertEqual(state_of(None, f"[a][{name}] = ''", complete()), "shown")
 
     def test_an_unchecked_box_of_an_unsaved_instance_is_blank_when_no_repeating_row_is_read(self):
         # ``Records::getData`` adds the blank instance 1 only with ``$hasRepeatedInstances``: data outside the repeating forms makes no difference
@@ -171,16 +171,16 @@ class TheTextOfValueTags(unittest.TestCase):
     def test_piping_names_an_instance(self):
         instances = {CLASSIC: {"rep": {"1": {"rv": "x"}, "3": {"rv": "y"}}}}
         for text, expected in (("[rv][1]", "x"), ("[rv][3]", "y"), ("[rv][2]", ""), ("[rv][first-instance]", "x"), ("[rv][last-instance]", "y"),
-                               ("[rv]", "x"), ("[a][1]", "5"), ("[a][2]", "5"), ("[%s][a]" % CLASSIC, "5"), ("[%s][rv][3]" % CLASSIC, "y"), ("<[a][1]>-[rv][3]", "<5>-y")):
+                               ("[rv]", "x"), ("[a][1]", "5"), ("[a][2]", "5"), (f"[{CLASSIC}][a]", "5"), (f"[{CLASSIC}][rv][3]", "y"), ("<[a][1]>-[rv][3]", "<5>-y")):
             with self.subTest(text=text):
-                self.assertEqual(self.value("@SETVALUE='%s'" % text, values={CLASSIC: {"a": "5"}}, instances=instances), expected)
+                self.assertEqual(self.value(f"@SETVALUE='{text}'", values={CLASSIC: {"a": "5"}}, instances=instances), expected)
 
     def test_piping_of_event_names_labels_and_what_is_no_field(self):
         values = {CLASSIC: {"a": "5"}}
         for text, expected in (("[event-name]", CLASSIC), ("[event-name][a]", "5"), ("[event-label]", "Event 1"), ("[nothere]", "[nothere]"), ("[nothere][1]", "[nothere][1]"),
                                ("[nope][nothere][2]", "[nope][nothere][2]"), ("[cb(1)]", "Unchecked"), ("[a:label]", "5")):
             with self.subTest(text=text):
-                self.assertEqual(self.value("@SETVALUE='%s'" % text, values=values), expected)
+                self.assertEqual(self.value(f"@SETVALUE='{text}'", values=values), expected)
 
     def test_a_choice_and_a_form_status_are_written_as_their_labels(self):
         fields = [field("d", "main", type="dropdown", choices=["1", "2"]), field("t", "pr", annotation="@SETVALUE='[d] [main_complete]'")]
@@ -192,9 +192,9 @@ class EnvironmentOfARecord(unittest.TestCase):
     def test_the_group_of_a_record_is_the_callers_and_unknown_until_given(self):
         for name in ("record-dag-name", "record-dag-label", "record-dag-id"):
             with self.subTest(name=name):
-                self.assertEqual(state_of(None, "[%s] = ''" % name, complete()), "unknown")
-                self.assertEqual(state_of(None, "[%s] = ''" % name, complete(values={"": {"[%s]" % name: ""}})), "shown")
-                self.assertEqual(state_of(None, "[%s] = 'g'" % name, complete(values={"": {"[%s]" % name: "g"}})), "shown")
+                self.assertEqual(state_of(None, f"[{name}] = ''", complete()), "unknown")
+                self.assertEqual(state_of(None, f"[{name}] = ''", complete(values={"": {f"[{name}]": ""}})), "shown")
+                self.assertEqual(state_of(None, f"[{name}] = 'g'", complete(values={"": {f"[{name}]": "g"}})), "shown")
 
     def test_required_environment_lists_them(self):
         fields = [field("probe", "pr", "[record-dag-name] = '' and [form-url:rep] <> '' and [user-dag-name] = ''")]
@@ -211,7 +211,7 @@ class FormUrl(unittest.TestCase):
     ENVIRONMENT = {"[redcap-base-url]": "http://x/", "[redcap-version]": "16.0.56", "[project-id]": "3", "[event-id]": "9"}
 
     def url(self, target, form, instances, annotation_form="pr"):
-        fields = [field("a", "main"), field("rv", "rep"), field("t", form, annotation="@SETVALUE='[form-url:%s]'" % target)]
+        fields = [field("a", "main"), field("rv", "rep"), field("t", form, annotation=f"@SETVALUE='[form-url:{target}]'")]
         context = complete(values={"": self.ENVIRONMENT, CLASSIC: {"a": "5"}}, instances=instances)
         return Engine(classic(fields, repeating=("rep",))).evaluate_full(context)["derived"]
 

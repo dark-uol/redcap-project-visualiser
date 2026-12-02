@@ -13,35 +13,41 @@ parser rejects. Nothing here is used unless a caller asks for it.
 Values are JavaScript's: float (every number), str, bool, and None for ``undefined``.
 """
 
+import calendar
 import functools
 import math
 import re
+import struct
 from dataclasses import dataclass
-from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
+from decimal import Context, Decimal, ROUND_HALF_UP
+from typing import Literal, NamedTuple
+from collections.abc import Callable
 
 from .logic import (
     LogicFieldRef,
-    _deep_recursion,
+    deep_recursion as _deep_recursion,
     LogicSyntaxError,
-    _Parser,
-    _tokenize,
-    _Binary,
-    _Call,
-    _Fail,
-    _Field,
-    _Number,
-    _protected_call,
-    _Smart,
-    _Syntax,
-    _Text,
-    _Unary,
-    _has_unary_plus,
-    _civil_from_days,
-    _days_from_civil,
+    Parser as _Parser,
+    tokenize as _tokenize,
+    Binary as _Binary,
+    Call as _Call,
+    Fail as _Fail,
+    Field as _Field,
+    Number as _Number,
+    protected_call as _protected_call,
+    Smart as _Smart,
+    Syntax as _Syntax,
+    Text as _Text,
+    Unary as _Unary,
+    has_unary_plus as _has_unary_plus,
+    civil_from_days as _civil_from_days,
+    days_from_civil as _days_from_civil,
     js_number_to_string,
 )
 
-JsValue = object  # float | str | bool | None
+JsValue = float | str | bool | None
+BrowserMode = Literal["calculation", "branching"]
+BrowserStatus = Literal["ok", "error", "unknown"]
 
 
 class JsError(Exception):
@@ -77,14 +83,17 @@ class _JsUndefinedName:
 class _Grouped:
     """A field written in parentheses: REDCap's textual blank rewrite (``= ''`` -> ``= 'NaN'``) does not see through them."""
 
-    field: "_Field"
+    field: _Field
+
+
+Grouped = _Grouped
 
 
 class _JsParser(_Parser):
     """The grammar the page's JavaScript has: ``==`` and chains of comparisons (left to right), a sign or ``!`` before anything (``!`` binds
     tighter than a comparison), ``not(…)`` as a call (which the page does not define), and ``(x)^(y)`` as ``Math.pow``."""
 
-    def _parse_not(self) -> "_Binary":  # `!` is a unary operator here, so the base class's `not` level goes straight to equality
+    def _parse_not(self) -> _Binary:  # `!` is a unary operator here, so the base class's `not` level goes straight to equality
         return self._parse_equality()  # type: ignore[return-value]
 
     def _parse_equality(self):
@@ -110,10 +119,11 @@ class _JsParser(_Parser):
             after = self._tokens[self._index + 1] if self._index + 1 < len(self._tokens) else None
             self._index += 1
             right = self._parse_unary()
-            if before[0] != "close" or after is None or after[0] != "open":
-                left = _Call("chkNullMath.pow", ())  # what formatLogicToJS leaves for `[a]^2`: not valid JavaScript at run time
-            else:
-                left = _Binary("^", left, right)
+            left = (
+                _Call("chkNullMath.pow", ())
+                if before[0] != "close" or after is None or after[0] != "open"
+                else _Binary("^", left, right)
+            )  # what formatLogicToJS leaves for `[a]^2`: not valid JavaScript at run time
         return left
 
     def _parse_primary(self):
@@ -173,8 +183,8 @@ def _starts_number(text: str, position: int) -> bool:
 def scan_literals(text: str) -> _LiteralScan:
     """Reads number literals as JavaScript does (outside strings and ``[…]`` references), since the server's tokenizer takes ``0x10`` for
     ``0`` and ``x10`` and ``010`` for ten. What the page does with each is in ``_LiteralScan``."""
-    out: List[str] = []
-    string_pieces: Set[int] = set()  # indices into ``out`` of the quoted strings, whose contents the ``++``/``--`` check must not read
+    out: list[str] = []
+    string_pieces: set[int] = set()  # indices into ``out`` of the quoted strings, whose contents the ``++``/``--`` check must not read
     position, length = 0, len(text)
     syntax_error = legacy_octal = signed_exponent = undecided = False
     previous_was_number = False
@@ -249,12 +259,12 @@ def scan_literals(text: str) -> _LiteralScan:
     return _LiteralScan(scanned, syntax_error, legacy_octal, signed_exponent, undecided)
 
 
-_contains_unary_plus = _has_unary_plus  # the same walk: the page's parser builds the same node types
+_contains_unary_plus = _has_unary_plus  # kept for callers of the earlier helper name
 
 
 def checkbox_input_name(name: str, code: str, suffix: str = "") -> str:
     """The page's input for one checkbox option (``__chk__cb_RC_1``; a dot in the code becomes ``_``), with ``suffix`` (``____I2``) after it."""
-    return "__chk__%s_RC_%s%s" % (name, code.replace(".", "_"), suffix)
+    return "__chk__{}_RC_{}{}".format(name, code.replace(".", "_"), suffix)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -279,6 +289,12 @@ def parse_js_logic(text: str):
 _JS_SPACE = " \t\n\r\x0b\x0c                 　﻿"
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _FLOAT_PREFIX = re.compile(r"[+-]?(?:Infinity|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)")
+_RADIX_DIGITS = (
+    ("0x", 16, re.compile(r"[0-9a-fA-F]+")),
+    ("0o", 8, re.compile(r"[0-7]+")),
+    ("0b", 2, re.compile(r"[01]+")),
+)
+_SECONDS_PER_UNIT = {"s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0, "M": 2630016.0, "y": 31556952.0}
 
 
 def to_number(value: JsValue) -> float:
@@ -293,21 +309,23 @@ def to_number(value: JsValue) -> float:
     if text == "":
         return 0.0
     if _DECIMAL.fullmatch(text):
-        try:
-            return float(text)
-        except OverflowError:
-            return math.inf
+        return float(text)
     if text in ("Infinity", "+Infinity"):
         return math.inf
     if text == "-Infinity":
         return -math.inf
     lowered = text.lower()
-    for prefix, base in (("0x", 16), ("0o", 8), ("0b", 2)):
+    for prefix, base, digit_pattern in _RADIX_DIGITS:
         if lowered.startswith(prefix) and len(text) > 2:
+            digits = text[2:]
+            if not digit_pattern.fullmatch(digits):
+                return math.nan
             try:
-                return float(int(text[2:], base))
+                return float(int(digits, base))
             except ValueError:
                 return math.nan
+            except OverflowError:
+                return math.inf
     return math.nan
 
 
@@ -369,22 +387,22 @@ def loose_equals(left: JsValue, right: JsValue) -> bool:
 def relational(operator: str, left: JsValue, right: JsValue) -> bool:
     """JavaScript ``<``, ``>``, ``<=``, ``>=`` (text against text compares as text, anything else as numbers; NaN is unordered)."""
     if isinstance(left, str) and isinstance(right, str):
-        a, b = left, right
+        left_text, right_text = left, right
         if operator == "<":
-            return a < b
+            return left_text < right_text
         if operator == ">":
-            return a > b
+            return left_text > right_text
         if operator == "<=":
-            return a <= b
-        return a >= b
-    a, b = to_number(left), to_number(right)
+            return left_text <= right_text
+        return left_text >= right_text
+    left_number, right_number = to_number(left), to_number(right)
     if operator == "<":
-        return a < b
+        return left_number < right_number
     if operator == ">":
-        return a > b
+        return left_number > right_number
     if operator == "<=":
-        return a <= b
-    return a >= b
+        return left_number <= right_number
+    return left_number >= right_number
 
 
 def _divide(numerator: float, denominator: float) -> float:
@@ -413,8 +431,6 @@ _LOG_COEFFICIENTS = (
 def _fdlibm_log(value: float) -> float:
     """V8's ``Math.log`` is fdlibm's ``__ieee754_log``, which is not always the correctly rounded value libm gives
     (``Math.log(3)`` is 1.0986122886681096, libm 1.0986122886681098), so ``log(9,3)`` differs in the last digit."""
-    import struct
-
     if math.isnan(value) or value < 0:
         return math.nan
     if value == 0:
@@ -475,15 +491,13 @@ def _js_math_round(value: float) -> float:
 
 def _to_fixed(value: float, digits: int) -> str:
     """``Number.prototype.toFixed``: exact decimal expansion, a tie rounds away from zero."""
-    from decimal import ROUND_HALF_UP, Context, Decimal
-
     if math.isnan(value):
         return "NaN"
     if abs(value) >= 1e21 or math.isinf(value):
         return to_text(value)
     quantum = Decimal(1).scaleb(-digits)
     text = format(Decimal(abs(value)).quantize(quantum, rounding=ROUND_HALF_UP, context=Context(prec=400)), "f")
-    return ("-" if value < 0 and float(text) != 0 or (value < 0 and text.strip("0.") != "") else "") + text
+    return ("-" if value < 0 else "") + text
 
 
 def _round_family(name: str, number: JsValue, digits: JsValue = None) -> JsValue:
@@ -525,9 +539,9 @@ def _is_skipped(argument: JsValue) -> bool:
     )
 
 
-def _usable_numbers(arguments: List[JsValue], tolerate_junk: bool = False):
+def _usable_numbers(arguments: list[JsValue]):
     """The numeric arguments, or ``None`` when one is neither a number nor skippable (min, max, median, stdev return 'NaN' then)."""
-    numbers: List[JsValue] = []
+    numbers: list[JsValue] = []
     for argument in arguments:
         if _is_counted_number(argument):
             numbers.append(argument)
@@ -536,7 +550,7 @@ def _usable_numbers(arguments: List[JsValue], tolerate_junk: bool = False):
     return numbers
 
 
-def _minimum_or_maximum(name: str, arguments: List[JsValue]) -> JsValue:
+def _minimum_or_maximum(name: str, arguments: list[JsValue]) -> JsValue:
     numbers = _usable_numbers(arguments)
     if numbers is None:
         return "NaN"
@@ -546,16 +560,16 @@ def _minimum_or_maximum(name: str, arguments: List[JsValue]) -> JsValue:
     return min(values) if name == "min" else max(values)
 
 
-def _sum_of(arguments: List[JsValue]) -> JsValue:
+def _sum_of(arguments: list[JsValue]) -> JsValue:
     total, used = 0.0, False
     for argument in arguments:
-        if is_numeric(argument) and to_text(argument) != "NaN" and not is_nan(argument):
+        if _is_counted_number(argument):
             total += parse_float(argument)
             used = True
     return total if used else "NaN"
 
 
-def _mean_of(arguments: List[JsValue]) -> JsValue:
+def _mean_of(arguments: list[JsValue]) -> JsValue:
     total, count = 0.0, len(arguments)
     for argument in arguments:
         if _is_counted_number(argument):
@@ -567,7 +581,7 @@ def _mean_of(arguments: List[JsValue]) -> JsValue:
     return _divide(total, float(count))
 
 
-def _median_of(arguments: List[JsValue]) -> JsValue:
+def _median_of(arguments: list[JsValue]) -> JsValue:
     numbers = _usable_numbers(arguments)
     if numbers is None:
         return "NaN"
@@ -581,7 +595,7 @@ def _median_of(arguments: List[JsValue]) -> JsValue:
     return ordered[half]
 
 
-def _standard_deviation_of(arguments: List[JsValue]) -> JsValue:
+def _standard_deviation_of(arguments: list[JsValue]) -> JsValue:
     numbers = _usable_numbers(arguments)
     if numbers is None or not numbers:
         return "NaN"
@@ -623,18 +637,18 @@ def _substring(text: str, start: JsValue, length: JsValue) -> str:
     return _utf16_slice(text, begin, int(to_number(length)))
 
 
-def _concatenate(arguments: List[JsValue]) -> str:
+def _concatenate(arguments: list[JsValue]) -> str:
     return "".join("" if argument == "NaN" and isinstance(argument, str) else to_text(argument) for argument in arguments)
 
 
-def _concatenate_with_separator(arguments: List[JsValue]) -> str:
+def _concatenate_with_separator(arguments: list[JsValue]) -> str:
     if not arguments:
         return ""
     separator = to_text(arguments[0])
     return separator.join(to_text(item) for item in arguments[1:] if not (isinstance(item, str) and item in ("", "NaN")))
 
 
-def _modulo(arguments: List[JsValue]) -> JsValue:
+def _modulo(arguments: list[JsValue]) -> JsValue:
     if len(arguments) != 2 or not _is_integer(arguments[0]) or not _is_integer(arguments[1]):
         return "NaN"
     dividend, divisor = int(parse_float(arguments[0])), int(parse_float(arguments[1]))
@@ -668,7 +682,7 @@ def _must_be_text(value: JsValue) -> str:
 def _parse_int(value: JsValue) -> float:
     """JavaScript ``parseInt(x, 10)``."""
     match = re.match(r"\s*([+-]?[0-9]+)", to_text(value))
-    return float(int(match.group(1))) if match else math.nan
+    return float(match.group(1)) if match else math.nan
 
 
 def _utc_milliseconds(year: float, month_index: float, day: float, seconds: JsValue) -> float:
@@ -685,7 +699,7 @@ def _utc_milliseconds(year: float, month_index: float, day: float, seconds: JsVa
     return (days * 86400 + second) * 1000
 
 
-def _time_to_seconds(time: Optional[str]) -> JsValue:
+def _time_to_seconds(time: str | None) -> JsValue:
     if time is None or ":" not in time:
         return "NaN"
     parts = time.split(":")
@@ -697,11 +711,11 @@ def _second_diff(first: JsValue, second: JsValue, unit: str, signed: bool) -> Js
     seconds = to_number(second) - to_number(first)
     if not signed:
         seconds = abs(seconds)
-    divisor = {"s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0, "M": 2630016.0, "y": 31556952.0}.get(unit)
-    return "NaN" if divisor is None else seconds / divisor
+    seconds_per_unit = _SECONDS_PER_UNIT.get(unit)
+    return "NaN" if seconds_per_unit is None else seconds / seconds_per_unit
 
 
-def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsValue, signed: JsValue, page: "BrowserPage") -> JsValue:
+def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsValue, signed: JsValue, page: BrowserPage) -> JsValue:
     """base.js ``datediff`` (dates as the page shows them: the field's own format)."""
     if unit is None:
         return None  # alert(), returns undefined
@@ -840,7 +854,7 @@ def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsVal
         seconds2 = _time_to_seconds(parts2[1] if len(parts2) > 1 else None)
     first_parts, second_parts = d1.split("-"), d2.split("-")
 
-    def part(parts: List[str], index: int) -> float:
+    def part(parts: list[str], index: int) -> float:
         return _parse_int(parts[index]) if index < len(parts) else math.nan
 
     if date_format == "ymd":
@@ -854,25 +868,18 @@ def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsVal
     seconds = (end - start) / 1000
     if not signed_flag:
         seconds = abs(seconds)
-    if unit_text == "s":
-        return seconds
-    if unit_text == "m":
-        return seconds / 60
-    if unit_text == "h":
-        return seconds / 3600
-    if unit_text == "d":
-        return _js_math_round(seconds / 86400) if datatype == "date" else seconds / 86400
-    if unit_text == "M":
-        return seconds / 2630016
-    if unit_text == "y":
-        return seconds / 31556952
-    return "NaN"
+    seconds_per_unit = _SECONDS_PER_UNIT.get(unit_text)
+    if seconds_per_unit is None:
+        return "NaN"
+    if unit_text == "d" and datatype == "date":
+        return _js_math_round(seconds / seconds_per_unit)
+    return seconds / seconds_per_unit
 
 
 _YMD_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}(?::\d{2})?)?")
 
 
-def _datediff_call(node: "_Call", page: "BrowserPage", evaluate_node: Callable) -> JsValue:
+def _datediff_call(node: _Call, page: BrowserPage, evaluate_node: Callable) -> JsValue:
     """``datediff(...)`` as ``formatLogicToJS`` leaves it: with the field's date format added as the format argument (and a literal
     ``YYYY-MM-DD`` date rewritten into that format) when the field is mdy or dmy and the equation names no format."""
     arguments = list(node.args)
@@ -931,7 +938,7 @@ def _date_to_ymd(raw: str, validation: str) -> str:
     return parts[2] + "-" + parts[1] + "-" + parts[0] + time
 
 
-def _element_as_ymd(raw: str, validation: Optional[str]) -> str:
+def _element_as_ymd(raw: str, validation: str | None) -> str:
     """base.js ``convertDateToYMD`` of an input element; an input without a format attribute is returned as an object, which the callers cannot use."""
     if not validation:
         raise JsError("element has no fv")
@@ -940,7 +947,7 @@ def _element_as_ymd(raw: str, validation: Optional[str]) -> str:
     return raw
 
 
-def _date_part(kind: str, source_text: Optional[str], raw: Optional[str], validation: Optional[str], today: Optional[str]) -> str:
+def _date_part(kind: str, source_text: str | None, raw: str | None, validation: str | None, today: str | None) -> str:
     """base.js ``yearRC`` / ``monthRC`` / ``dayRC`` (the argument is the input element, or a text literal)."""
     if source_text is not None:
         if source_text.lower() in ("now", "today"):
@@ -960,8 +967,8 @@ def _date_part(kind: str, source_text: Optional[str], raw: Optional[str], valida
     if index >= len(parts):
         return "NaN"
     number = to_number(parts[index])
-    ok = _is_integer(number) and limit[0] <= number <= limit[1]
-    return parts[index] if ok else "NaN"
+    is_valid = _is_integer(number) and limit[0] <= number <= limit[1]
+    return parts[index] if is_valid else "NaN"
 
 
 class _Moment(NamedTuple):
@@ -973,7 +980,7 @@ class _Moment(NamedTuple):
     second: int
 
 
-def _javascript_date_seconds(year: int, month: int, day: int, hour: int, minute: int, second: int) -> Optional[int]:
+def _javascript_date_seconds(year: int, month: int, day: int, hour: int, minute: int, second: int) -> int | None:
     """Seconds since 1970 (UTC) of what V8's ``Date`` makes of a year-month-day and clock time it reads field by field: a month 1-12, a day 1-31 that
     rolls over into the next month (``2020-02-30`` is 1 March), an hour 0-24 (24 only as ``24:00:00``, the next midnight), a minute and second 0-59.
     Anything else is an Invalid Date (None). The year is taken literally; the caller decides about two-digit years."""
@@ -990,13 +997,29 @@ def _local_weekday(text: str) -> JsValue:
     a year of 0-99 means 2000-2049 for 0-49 and 1950-1999 for 50-99), run with the local zone at UTC as REDCap's recorded vectors were."""
     if text == "" or not re.search(r"\d", text):
         return "NaN"  # nothing a Date could read (a missing data code such as NA)
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+    # what else REDCap's page was recorded reading (redcap_browser_vectors.json, dayoftheweek probes; Node, zone UTC): an Invalid Date for
+    # '20240101', '2024-W01-1' and a letter after the date ('2024-01-01x'); spaces around the text are skipped; 'T' before the time, a one-digit
+    # month or day, 'Y/m/d' and 'm/d/Y' are local dates
+    if re.fullmatch(r"[0-9]{8}|[0-9]{4}-W[0-9]{2}-[0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}[A-SU-Ya-su-y]", text):
+        return "NaN"
+    text = text.strip(" ")
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
         text += " 00:00:00"
-    found = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?", text)
-    if not found:
+    if "T" in text:   # only the ISO date-time form was recorded with a 'T', and only with a day the month has
+        iso = re.fullmatch(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", text)
+        if not iso or not 1 <= int(iso.group(2)) <= 12 or not 1 <= int(iso.group(3)) <= calendar.monthrange(int(iso.group(1)), int(iso.group(2)))[1]:
+            raise Unknown("date text format")
+        text = text.replace("T", " ")
+    clock = r"(?: ([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)?"
+    found = re.fullmatch(r"([0-9]{4})[-/]([0-9]{1,2})[-/]([0-9]{1,2})" + clock, text)
+    order = (1, 2, 3)
+    if found is None:
+        found = re.fullmatch(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})" + clock, text)
+        order = (3, 1, 2)
+    if not found or ("-" in text and "/" in text[:10]):
         raise Unknown("date text format")
-    year, month, day, hour, minute = (int(found.group(index)) for index in range(1, 6))
-    second = int(found.group(6) or 0)
+    year, month, day = (int(found.group(index)) for index in order)
+    hour, minute, second = (int(found.group(index) or 0) for index in (4, 5, 6))
     if 1 <= year <= 31:
         # V8's legacy reading takes a leading number of 1-31 as something other than the year (Node: "0001-01-28 00:00:00" is a Saturday, not the
         # Sunday 28 January 2001 is); the rule is not modelled, so it is declined
@@ -1011,7 +1034,7 @@ def _local_weekday(text: str) -> JsValue:
     return float((seconds // 86400 + 4) % 7 or 7)
 
 
-def _calcdate(arguments: List[JsValue], page: "BrowserPage") -> JsValue:
+def _calcdate(arguments: list[JsValue], page: BrowserPage) -> JsValue:
     """base.js ``calcdate(d1, offset, unit, dateformat, datatype_return, dateformat_return)`` (the page builds the last three itself)."""
 
     padded = list(arguments) + [None] * (6 - len(arguments))
@@ -1049,10 +1072,7 @@ def _calcdate(arguments: List[JsValue], page: "BrowserPage") -> JsValue:
         return "NaN"
     if d1_text == "":
         return "NaN"
-    if date_format in ("mdy", "dmy"):
-        correct = d1_text[2:3] == "-" and d1_text[5:6] == "-"
-    else:
-        correct = d1_text[4:5] == "-" and d1_text[7:8] == "-"
+    correct = d1_text[2:3] == "-" and d1_text[5:6] == "-" if date_format in ("mdy", "dmy") else d1_text[4:5] == "-" and d1_text[7:8] == "-"
     if not correct:
         return None  # the page alerts; the calculation returns undefined
     clock_part = "T00:00:00Z"
@@ -1062,19 +1082,23 @@ def _calcdate(arguments: List[JsValue], page: "BrowserPage") -> JsValue:
         if len(pieces) < 2:
             raise JsError("no time part")
         time_parts = pieces[1].split(":")
-        clock_part = "T%s:%s:%sZ" % (time_parts[0], time_parts[1], "00" if len(time_parts) < 3 else time_parts[2])
+        clock_part = "T{}:{}:{}Z".format(time_parts[0], time_parts[1], "00" if len(time_parts) < 3 else time_parts[2])
     pieces = d1_text.split("-")
     order = {"ymd": (0, 1, 2), "mdy": (2, 0, 1), "dmy": (2, 1, 0)}[date_format]
     year, month, day = (pieces[index] if index < len(pieces) else "undefined" for index in order)
-    seconds_per = {"s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0, "M": 2630016.0, "y": 31556952.0}.get(to_text(unit))
-    if seconds_per is None:
+    seconds_per_unit = _SECONDS_PER_UNIT.get(to_text(unit))
+    if seconds_per_unit is None:
         return "NaN"
-    offset_seconds = to_number(offset) * seconds_per
-    iso = "%s-%s-%s%s" % (year, month, day, clock_part)
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", iso):
+    offset_seconds = to_number(offset) * seconds_per_unit
+    iso = f"{year}-{month}-{day}{clock_part}"
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", iso):
+        pieces_of_clock = [int(number) for number in re.split(r"[-T:Z]", iso) if number != ""]
+        original_seconds = _javascript_date_seconds(*pieces_of_clock)
+    elif re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", iso):
+        # digits that are not ASCII ('２０２４'): Date reads none of them, so it is an Invalid Date (REDCap's page: NaN-NaN-NaN, redcap_browser_vectors.json)
+        original_seconds = None
+    else:
         raise Unknown("date text format")
-    pieces_of_clock = [int(number) for number in re.split(r"[-T:Z]", iso) if number != ""]
-    original_seconds = _javascript_date_seconds(*pieces_of_clock)
     shifted = _js_math_round(offset_seconds * 1000)
     # JavaScript Date arithmetic in milliseconds since 1970 (proleptic Gregorian, any year); beyond +-8.64e15 ms the Date is invalid.
     total_milliseconds = None
@@ -1091,132 +1115,264 @@ def _calcdate(arguments: List[JsValue], page: "BrowserPage") -> JsValue:
     total_days, second_of_day = divmod(total_seconds, 86400)
     moved_year, moved_month, moved_day = _civil_from_days(total_days)
     moved = _Moment(moved_year, moved_month, moved_day, second_of_day // 3600, second_of_day // 60 % 60, second_of_day % 60)
-    result = "%d-%02d-%02d" % (moved.year, moved.month, moved.day)
+    result = f"{moved.year}-{moved.month:02d}-{moved.day:02d}"
     if format_return in ("mdy", "dmy"):
         # date_ymd2mdy / date_ymd2dmy split the text at every hyphen: a negative year makes four parts, and they give ''
         if moved.year < 0:
             result = ""
         elif format_return == "mdy":
-            result = "%02d-%02d-%d" % (moved.month, moved.day, moved.year)
+            result = f"{moved.month:02d}-{moved.day:02d}-{moved.year}"
         else:
-            result = "%02d-%02d-%d" % (moved.day, moved.month, moved.year)
+            result = f"{moved.day:02d}-{moved.month:02d}-{moved.year}"
     if datatype_return == "date":
         return result
     if datatype_return == "datetime_seconds":
-        return result + " %02d:%02d:%02d" % (moved.hour, moved.minute, moved.second)
-    return result + " %02d:%02d" % (moved.hour, moved.minute)
+        return result + f" {moved.hour:02d}:{moved.minute:02d}:{moved.second:02d}"
+    return result + f" {moved.hour:02d}:{moved.minute:02d}"
 
 
-def _function(name: str, arguments: List[JsValue], codes: Set[str]) -> JsValue:
-    first = arguments[0] if arguments else None
-    second = arguments[1] if len(arguments) > 1 else None
-    if name == "isnumber":
-        return _is_number_text(first)
-    if name == "contains":
-        return _stripos(first, second) != -1
-    if name == "not_contain":
-        return _stripos(first, second) == -1
-    if name == "starts_with":
-        return to_text(second) == "" or _stripos(first, second) == 0
-    if name == "ends_with":
-        haystack, needle = _must_be_text(first), _must_be_text(second)
-        return needle == "" or _stripos(haystack[::-1], needle[::-1]) == 0
-    if name == "replace_text":
-        replacement = to_text(arguments[2] if len(arguments) > 2 else None)
-        if "$" in replacement:
-            raise Unknown("replace_text with $")
-        return _must_be_text(first).replace(to_text(second), replacement)
-    if name == "exponential":
-        if is_nan(first):
-            return "NaN"
-        try:
-            return math.exp(to_number(first))
-        except OverflowError:
-            return math.inf
-    if name == "log":
-        if first is None:
-            return "NaN"
-        number = to_number(first)
-        natural = (-math.inf if number == 0 else math.nan if (number < 0 or math.isnan(number)) else _fdlibm_log(number)) if not math.isinf(number) else (math.inf if number > 0 else math.nan)
-        if not is_numeric(second):
-            return natural
-        base = to_number(second)
-        base_log = -math.inf if base == 0 else math.nan if (base < 0 or math.isnan(base)) else _fdlibm_log(base) if not math.isinf(base) else (math.inf if base > 0 else math.nan)
-        return _divide(natural, base_log)
-    if name == "pow":
-        raise JsError("pow is not defined")
-    if name in ("ismissingcode", "isblankormissingcode", "isblanknotmissingcode", "hasmissingcode"):
-        if first is None:
-            return name in ("isblankormissingcode", "isblanknotmissingcode")
-        text = to_text(first)
-        is_code = bool(codes) and text in codes
-        if name == "ismissingcode":
-            return text != "" and is_code
-        if name == "isblankormissingcode":
-            return text == "" or is_code
-        if name == "isblanknotmissingcode":
-            return text == ""
-        wanted = [piece for piece in re.sub(r"\s+", "", to_text(second)).split(",")]
-        return text != "" and is_code and any(text == piece for piece in wanted)
-    if name in ("round", "roundup", "rounddown"):
-        return _round_family(name, first, second)
-    if name == "abs":
-        return abs(to_number(first)) if is_numeric(first) else "NaN"
-    if name in ("min", "max"):
-        return _minimum_or_maximum(name, arguments)
-    if name == "sum":
-        return _sum_of(arguments)
-    if name == "mean":
-        return _mean_of(arguments)
-    if name == "median":
-        return _median_of(arguments)
-    if name == "stdev":
-        return _standard_deviation_of(arguments)
-    if name == "length":
-        return float(_utf16_length(to_text(first)))
-    if name == "concat":
-        return _concatenate(arguments)
-    if name == "concat_ws":
-        return _concatenate_with_separator(arguments)
-    if name == "upper":
-        return to_text(first).upper()
-    if name == "lower":
-        return to_text(first).lower()
-    if name == "trim":
-        text = to_text(first)
-        return "" if text == "" else text.strip(_JS_SPACE)
-    if name == "left":
-        text = to_text(first)
-        return "" if not _is_integer(second) or to_number(second) < 1 else _substring(text, 1.0, second)
-    if name == "right":
-        text = to_text(first)
-        if not _is_integer(second) or to_number(second) < 1 or to_number(second) > _utf16_length(text):
-            return ""
-        return _substring(text, float(_utf16_length(text) + 1 - int(to_number(second))), second)
-    if name == "mid":
-        return _substring(to_text(first), second, arguments[2] if len(arguments) > 2 else None)
-    if name == "find":
-        haystack, needle = to_text(second).lower(), to_text(first).lower()
-        position = haystack.find(needle)
-        return float(0 if position < 0 else _utf16_length(haystack[:position]) + 1)
-    if name == "isinteger":
-        return _is_integer(first)
-    if name == "mod":
-        return _modulo(arguments)
-    if name == "sqrt":  # formatLogicToJS writes sqrt(x) as Math.pow(x, 0.5)
-        try:
-            return math.pow(to_number(first), 0.5)
-        except ValueError:
-            return math.nan
-        except OverflowError:
-            return math.inf
-    raise Unknown(name)
+def _nth_argument(arguments: list[JsValue], index: int) -> JsValue:
+    return arguments[index] if len(arguments) > index else None
 
 
-_FUNCTION_NAMES = frozenset(
-    "round roundup rounddown abs min max sum mean median stdev length concat concat_ws upper lower trim left right mid find isinteger mod sqrt "
-    "isnumber contains not_contain starts_with ends_with replace_text exponential log pow ismissingcode isblankormissingcode isblanknotmissingcode hasmissingcode".split()
-)
+def _function_is_number(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _is_number_text(_nth_argument(arguments, 0))
+
+
+def _function_contains(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _stripos(_nth_argument(arguments, 0), _nth_argument(arguments, 1)) != -1
+
+
+def _function_not_contain(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _stripos(_nth_argument(arguments, 0), _nth_argument(arguments, 1)) == -1
+
+
+def _function_starts_with(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    first, second = _nth_argument(arguments, 0), _nth_argument(arguments, 1)
+    return to_text(second) == "" or _stripos(first, second) == 0
+
+
+def _function_ends_with(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    haystack, needle = _must_be_text(_nth_argument(arguments, 0)), _must_be_text(_nth_argument(arguments, 1))
+    return needle == "" or _stripos(haystack[::-1], needle[::-1]) == 0
+
+
+def _function_replace_text(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    replacement = to_text(_nth_argument(arguments, 2))
+    if "$" in replacement:
+        raise Unknown("replace_text with $")
+    return _must_be_text(_nth_argument(arguments, 0)).replace(to_text(_nth_argument(arguments, 1)), replacement)
+
+
+def _function_exponential(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    if is_nan(first):
+        return "NaN"
+    try:
+        return math.exp(to_number(first))
+    except OverflowError:
+        return math.inf
+
+
+def _function_log(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    first, second = _nth_argument(arguments, 0), _nth_argument(arguments, 1)
+    if first is None:
+        return "NaN"
+    natural = _fdlibm_log(to_number(first))
+    if not is_numeric(second):
+        return natural
+    base_log = _fdlibm_log(to_number(second))
+    return _divide(natural, base_log)
+
+
+def _function_pow(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    raise JsError("pow is not defined")
+
+
+def _function_is_missing_code(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    if first is None:
+        return False
+    text = to_text(first)
+    return text != "" and bool(codes) and text in codes
+
+
+def _function_is_blank_or_missing_code(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    if first is None:
+        return True
+    text = to_text(first)
+    return text == "" or (bool(codes) and text in codes)
+
+
+def _function_is_blank_not_missing_code(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    return True if first is None else to_text(first) == ""
+
+
+def _function_has_missing_code(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    if first is None:
+        return False
+    text = to_text(first)
+    wanted = [piece for piece in re.sub(r"\s+", "", to_text(_nth_argument(arguments, 1))).split(",")]
+    return text != "" and bool(codes) and text in codes and any(text == piece for piece in wanted)
+
+
+def _function_round(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _round_family("round", _nth_argument(arguments, 0), _nth_argument(arguments, 1))
+
+
+def _function_round_up(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _round_family("roundup", _nth_argument(arguments, 0), _nth_argument(arguments, 1))
+
+
+def _function_round_down(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _round_family("rounddown", _nth_argument(arguments, 0), _nth_argument(arguments, 1))
+
+
+def _function_abs(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    return abs(to_number(first)) if is_numeric(first) else "NaN"
+
+
+def _function_min(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _minimum_or_maximum("min", arguments)
+
+
+def _function_max(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _minimum_or_maximum("max", arguments)
+
+
+def _function_sum(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _sum_of(arguments)
+
+
+def _function_mean(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _mean_of(arguments)
+
+
+def _function_median(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _median_of(arguments)
+
+
+def _function_stdev(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _standard_deviation_of(arguments)
+
+
+def _function_length(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return float(_utf16_length(to_text(_nth_argument(arguments, 0))))
+
+
+def _function_concat(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _concatenate(arguments)
+
+
+def _function_concat_ws(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _concatenate_with_separator(arguments)
+
+
+def _function_upper(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return to_text(_nth_argument(arguments, 0)).upper()
+
+
+def _function_lower(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return to_text(_nth_argument(arguments, 0)).lower()
+
+
+def _function_trim(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    text = to_text(_nth_argument(arguments, 0))
+    return "" if text == "" else text.strip(_JS_SPACE)
+
+
+def _function_left(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    text, second = to_text(_nth_argument(arguments, 0)), _nth_argument(arguments, 1)
+    return "" if not _is_integer(second) or to_number(second) < 1 else _substring(text, 1.0, second)
+
+
+def _function_right(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    text, second = to_text(_nth_argument(arguments, 0)), _nth_argument(arguments, 1)
+    if not _is_integer(second) or to_number(second) < 1 or to_number(second) > _utf16_length(text):
+        return ""
+    return _substring(text, float(_utf16_length(text) + 1 - int(to_number(second))), second)
+
+
+def _function_mid(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _substring(to_text(_nth_argument(arguments, 0)), _nth_argument(arguments, 1), _nth_argument(arguments, 2))
+
+
+def _function_find(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    haystack, needle = to_text(_nth_argument(arguments, 1)).lower(), to_text(_nth_argument(arguments, 0)).lower()
+    position = haystack.find(needle)
+    return float(0 if position < 0 else _utf16_length(haystack[:position]) + 1)
+
+
+def _function_is_integer(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _is_integer(_nth_argument(arguments, 0))
+
+
+def _function_mod(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    return _modulo(arguments)
+
+
+def _function_sqrt(arguments: list[JsValue], codes: set[str]) -> JsValue:
+    # formatLogicToJS writes sqrt(x) as Math.pow(x, 0.5)
+    try:
+        return math.pow(to_number(_nth_argument(arguments, 0)), 0.5)
+    except ValueError:
+        return math.nan
+    except OverflowError:
+        return math.inf
+
+
+_FUNCTION_HANDLERS: dict[str, Callable[[list[JsValue], set[str]], JsValue]] = {
+    "isnumber": _function_is_number,
+    "contains": _function_contains,
+    "not_contain": _function_not_contain,
+    "starts_with": _function_starts_with,
+    "ends_with": _function_ends_with,
+    "replace_text": _function_replace_text,
+    "exponential": _function_exponential,
+    "log": _function_log,
+    "pow": _function_pow,
+    "ismissingcode": _function_is_missing_code,
+    "isblankormissingcode": _function_is_blank_or_missing_code,
+    "isblanknotmissingcode": _function_is_blank_not_missing_code,
+    "hasmissingcode": _function_has_missing_code,
+    "round": _function_round,
+    "roundup": _function_round_up,
+    "rounddown": _function_round_down,
+    "abs": _function_abs,
+    "min": _function_min,
+    "max": _function_max,
+    "sum": _function_sum,
+    "mean": _function_mean,
+    "median": _function_median,
+    "stdev": _function_stdev,
+    "length": _function_length,
+    "concat": _function_concat,
+    "concat_ws": _function_concat_ws,
+    "upper": _function_upper,
+    "lower": _function_lower,
+    "trim": _function_trim,
+    "left": _function_left,
+    "right": _function_right,
+    "mid": _function_mid,
+    "find": _function_find,
+    "isinteger": _function_is_integer,
+    "mod": _function_mod,
+    "sqrt": _function_sqrt,
+}
+
+
+def _function(name: str, arguments: list[JsValue], codes: set[str]) -> JsValue:
+    handler = _FUNCTION_HANDLERS.get(name)
+    if handler is None:
+        raise Unknown(name)
+    return handler(arguments, codes)
+
+
+_FUNCTION_NAMES = frozenset(_FUNCTION_HANDLERS)
 
 
 # ---------------------------------------------------------------------------
@@ -1224,7 +1380,7 @@ _FUNCTION_NAMES = frozenset(
 # ---------------------------------------------------------------------------
 
 
-def chk_null(value: str, missing_codes: Set[str]) -> JsValue:
+def chk_null(value: str, missing_codes: set[str]) -> JsValue:
     """base.js ``chkNull``: a number, or the text 'NaN' (a missing data code is returned as it is)."""
     text = value
     if is_numeric(text.replace(",", ".", 1)):
@@ -1244,7 +1400,7 @@ class BrowserField:
     form: str
     type: str = "text"
     validation: str = ""
-    codes: Tuple[str, ...] = ()
+    codes: tuple[str, ...] = ()
 
 
 @dataclass
@@ -1255,31 +1411,31 @@ class BrowserPage:
     event: str
     form: str
     instance: int
-    inputs: Dict[str, Dict[str, str]]
-    fields: Dict[str, BrowserField]
+    inputs: dict[str, dict[str, str]]
+    fields: dict[str, BrowserField]
     #: (event, form) pairs that repeat, and events that repeat as a whole.
-    repeating_forms: Set[Tuple[str, str]]
-    repeating_events: Set[str]
+    repeating_forms: set[tuple[str, str]]
+    repeating_events: set[str]
     #: Events in which each form is used.
-    events_of_form: Dict[str, Set[str]]
-    missing_codes: Set[str]
+    events_of_form: dict[str, set[str]]
+    missing_codes: set[str]
     #: ``calculation`` for a calculated field, else branching.
-    mode: str = "branching"
+    mode: BrowserMode = "branching"
     #: What REDCap's server pipes into the logic for a smart variable before the page runs, as the text it substitutes (``'baseline_arm_1'``,
     #: ``1``, or the token itself when it is not piped). The caller supplies it (as the server's own lookup does for ``logic.py``).
-    smart: Optional[Dict[str, str]] = None
+    smart: dict[str, str] | None = None
     #: The date ``today`` means (``YYYY-MM-DD``) and ``now`` (``YYYY-MM-DD HH:MM:SS``); the page reads them from the server's clock.
-    today: Optional[str] = None
-    now: Optional[str] = None
+    today: str | None = None
+    now: str | None = None
     #: Saved instances of repeating forms and events, keyed by (event, form), form being '' for a repeating event; resolves
     #: ``[x][first-instance]`` and ``[x][last-instance]``.
-    saved_instances: Optional[Dict[Tuple[str, str], List[int]]] = None
+    saved_instances: dict[tuple[str, str], list[int]] | None = None
     #: Inputs of calculated fields whose result this module could not decide: reading one is unknown, not stale.
-    undecided: Optional[Set[str]] = None
+    undecided: set[str] | None = None
     #: Is the project longitudinal (does it define events)? ``None``: not known, taken from ``events_of_form`` (see ``strips_current_instance``).
-    longitudinal: Optional[bool] = None
+    longitudinal: bool | None = None
 
-    def unpiped_digit_names(self, text: str) -> List[str]:
+    def unpiped_digit_names(self, text: str) -> list[str]:
         """Bracketed names in the logic that the server leaves unpiped (the smart dictionary holds them as themselves) and that contain a
         ``-`` before a digit, as ``[event-1]``."""
         if not self.smart:
@@ -1301,7 +1457,7 @@ class BrowserPage:
 
     def numbered(self, ref: LogicFieldRef) -> LogicFieldRef:
         """A reference with ``current-instance``, ``previous-instance``, ... as a number (REDCap's server pipes those in)."""
-        if not ref.instance or ref.instance.isdigit():
+        if not ref.instance or (ref.instance.isascii() and ref.instance.isdecimal()):
             return ref
         if self.saved_instances is None:
             raise Unknown("instance " + ref.instance)
@@ -1333,11 +1489,11 @@ class BrowserPage:
                 return True
         return False
 
-    def input_name(self, ref: LogicFieldRef) -> Tuple[str, str]:
+    def input_name(self, ref: LogicFieldRef) -> tuple[str, str]:
         """The HTML form and input name ``LogicTester::replaceInstanceCallback`` gives a reference."""
         field = self.fields.get(ref.name)
         event = ref.event or self.event
-        instance: Optional[str] = ref.instance if ref.instance.isdigit() else None
+        instance: str | None = ref.instance if ref.instance.isascii() and ref.instance.isdecimal() else None
         if ref.instance and instance is None:
             raise Unknown("instance " + ref.instance)  # smart instance names are piped by the server before the page runs
         form_of_field = field.form if field else ""
@@ -1368,15 +1524,12 @@ class BrowserPage:
         return (ref.instance in ("current-instance", "previous-instance", "next-instance") and not self.strips_current_instance()
                 and self.smart is not None and self.smart.get("current-instance", "").strip() == "''")
 
-    def read(self, ref: LogicFieldRef) -> JsValue:
+    def raw_input(self, ref: LogicFieldRef) -> str:
+        """Read an input's raw value, before ``chkNull`` or checkbox conversion."""
         strips = ref.instance in ("current-instance", "previous-instance", "next-instance") and self.strips_current_instance()
         if ref.instance == "current-instance" and strips:
             ref = LogicFieldRef(ref.name, ref.code, ref.event, "")
-        if not strips and ref.instance in ("current-instance", "previous-instance", "next-instance") and self.smart is not None and self.smart.get("current-instance", "").strip() == "''":
-            # A page with no instance (not a repeating form) pipes all three as '' and `[field][current-instance]` is left as `[field]''`-less text:
-            # on the recorded classic project (no events) the whole reference reads blank text, not even `chkNull`'s 'NaN'
-            # (`[a][current-instance]`, `[a][next-instance]`, `[rv][current-instance] = ''` with rv holding a value). Where REDCap strips
-            # `][current-instance]` first (see `strips_current_instance`) `current-instance` is the plain field and never gets here.
+        if self.piped_as_blank_literal(ref):
             return ""
         ref = self.numbered(ref)
         html_form, name = self.input_name(ref)
@@ -1385,7 +1538,12 @@ class BrowserPage:
             raise JsError("no input " + name)
         if self.undecided and html_form == "form" and name in self.undecided:
             raise Unknown("input of an undecided calculation")
-        raw = values[name]
+        return values[name]
+
+    def read(self, ref: LogicFieldRef) -> JsValue:
+        if self.piped_as_blank_literal(ref):
+            return ""
+        raw = self.raw_input(ref)
         if ref.code:
             return 0.0 if raw == "" else 1.0  # (if(…value=='',0,1))
         return chk_null(raw, self.missing_codes) if self.wrapped(ref.name) else raw
@@ -1396,7 +1554,7 @@ class BrowserPage:
 # ---------------------------------------------------------------------------
 
 
-def _is_blank_literal(node, page: Optional[BrowserPage] = None) -> bool:
+def _is_blank_literal(node, page: BrowserPage | None = None) -> bool:
     """The literal ``''``, or (given the page) a reference the server's piping replaced by one."""
     if isinstance(node, _Field) and page is not None:
         return page.piped_as_blank_literal(node.ref)
@@ -1408,26 +1566,103 @@ def _comparison(node: _Binary, page: BrowserPage, evaluate: Callable) -> JsValue
     left, right = node.left, node.right
     # `''` beside a comparison operator: REDCap rewrites it to 'NaN' (calculations: Calculate::replaceEqualNull, any operand; branching: only
     # `chkNull`-wrapped fields compared with = or <>); for a plain `.value` the calculation rewrite is undone again.
-    for literal, other in ((right, left), (left, right)):
+    replace_left_with_nan = replace_right_with_nan = False
+    for is_right_operand, literal, other in ((True, right, left), (False, left, right)):
         if not _is_blank_literal(literal, page):
             continue
         if page.mode == "calculation" and not _protected_call(other):
             if not (isinstance(other, _Field) and not page.wrapped(other.ref.name) and not other.ref.code and operator in ("=", "<>", "==", "!=")):
-                if literal is right:
-                    right = _Text("NaN")
+                if is_right_operand:
+                    replace_right_with_nan = True
                 else:
-                    left = _Text("NaN")
-        elif page.mode == "branching" and operator in ("=", "<>", "==", "!=") and isinstance(other, _Field) and page.wrapped(other.ref.name) and not other.ref.code and "____I" not in page.input_name(page.numbered(other.ref))[1]:
-            if literal is right:
-                right = _Text("NaN")
+                    replace_left_with_nan = True
+        elif (
+            page.mode == "branching"
+            and operator in ("=", "<>", "==", "!=")
+            and isinstance(other, _Field)
+            and page.wrapped(other.ref.name)
+            and not other.ref.code
+            and "____I" not in page.input_name(page.numbered(other.ref))[1]
+        ):
+            if is_right_operand:
+                replace_right_with_nan = True
             else:
-                left = _Text("NaN")
-    a, b = evaluate(left, page), evaluate(right, page)
+                replace_left_with_nan = True
+    if replace_left_with_nan:
+        left = _Text("NaN")
+    if replace_right_with_nan:
+        right = _Text("NaN")
+    left_value, right_value = evaluate(left, page), evaluate(right, page)
     if operator in ("=", "=="):
-        return loose_equals(a, b)
+        return loose_equals(left_value, right_value)
     if operator in ("<>", "!="):
-        return not loose_equals(a, b)
-    return relational(operator, a, b)
+        return not loose_equals(left_value, right_value)
+    return relational(operator, left_value, right_value)
+
+
+def _date_part_call(node: _Call, page: BrowserPage) -> JsValue:
+    if len(node.args) != 1 or not isinstance(node.args[0], (_Field, _Text)):
+        raise Unknown(node.name + " of an expression")
+    argument = node.args[0]
+    if isinstance(argument, _Text):
+        return _date_part(node.name, argument.value, None, None, page.today)
+    if argument.ref.code:
+        raise Unknown(node.name + " of a checkbox")
+    raw = page.raw_input(argument.ref)
+    field = page.fields.get(argument.ref.name)
+    return _date_part(node.name, None, raw, (field.validation if field else "") or None, page.today)
+
+
+def _day_of_the_week_call(node: _Call, page: BrowserPage) -> JsValue:
+    if not node.args or len(node.args) > 2 or not isinstance(node.args[0], (_Field, _Text)):
+        raise Unknown("dayoftheweek arguments")
+    first = node.args[0]
+    text = to_text(_evaluate(first, page))
+    if text.lower() in ("now", "today"):
+        clock = page.now if text.lower() == "now" else page.today
+        if clock is None:
+            raise Unknown("clock")
+        text = clock
+    if isinstance(first, _Field) and len(node.args) == 1:
+        if first.ref.code or first.ref.event or first.ref.instance:
+            raise Unknown("dayoftheweek of a qualified reference")
+        element = page.raw_input(first.ref)
+        field = page.fields.get(first.ref.name)
+        text = _element_as_ymd(element, (field.validation if field else "") or None)
+    elif len(node.args) == 2:
+        raise Unknown("dayoftheweek with a second argument")
+    return _local_weekday(text)
+
+
+def _missing_code_function_call(node: _Call, page: BrowserPage) -> JsValue:
+    if node.name not in _FUNCTION_NAMES:
+        raise Unknown(node.name)
+    raw_first = node.name in ("ismissingcode", "isblankormissingcode", "isblanknotmissingcode") or (node.name == "hasmissingcode" and len(node.args) == 1)
+    arguments = []
+    for index, argument in enumerate(node.args):
+        if raw_first and index == 0 and isinstance(argument, _Field) and not argument.ref.code:  # REDCap unwraps chkNull(field) inside these
+            arguments.append(page.raw_input(argument.ref))
+        else:
+            arguments.append(_evaluate(argument, page))
+    return _function(node.name, arguments, page.missing_codes)
+
+
+def _evaluate_call(node: _Call, page: BrowserPage) -> JsValue:
+    if node.name == "if":
+        if len(node.args) != 3:
+            raise Unknown("if")
+        return _evaluate(node.args[1] if truthy(_evaluate(node.args[0], page)) else node.args[2], page)
+    if node.name == "datediff":
+        return _datediff_call(node, page, _evaluate)
+    if node.name in ("year", "month", "day"):
+        return _date_part_call(node, page)
+    if node.name == "dayoftheweek":
+        return _day_of_the_week_call(node, page)
+    if node.name == "calcdate":
+        return _calcdate([_evaluate(argument, page) for argument in node.args], page)
+    if node.name in ("not", "chkNullMath.pow"):
+        raise JsError(node.name + " is not defined")
+    return _missing_code_function_call(node, page)
 
 
 def _evaluate(node, page: BrowserPage) -> JsValue:
@@ -1479,75 +1714,23 @@ def _evaluate(node, page: BrowserPage) -> JsValue:
             try:
                 return math.pow(base, exponent)
             except ValueError:
+                if base == 0 and exponent < 0:
+                    negative = math.copysign(1.0, base) < 0 and exponent.is_integer() and int(exponent) % 2 != 0
+                    return -math.inf if negative else math.inf
                 return math.nan
             except OverflowError:
-                return math.inf
+                negative = base < 0 and math.isfinite(exponent) and exponent.is_integer() and int(exponent) % 2 != 0
+                return -math.inf if negative else math.inf
         return _comparison(node, page, _evaluate)
     if isinstance(node, _Call):
-        if node.name == "if":
-            if len(node.args) != 3:
-                raise Unknown("if")
-            return _evaluate(node.args[1] if truthy(_evaluate(node.args[0], page)) else node.args[2], page)
-        if node.name == "datediff":
-            return _datediff_call(node, page, _evaluate)
-        if node.name in ("year", "month", "day"):
-            if len(node.args) != 1 or not isinstance(node.args[0], (_Field, _Text)):
-                raise Unknown(node.name + " of an expression")
-            argument = node.args[0]
-            if isinstance(argument, _Text):
-                return _date_part(node.name, argument.value, None, None, page.today)
-            if argument.ref.code:
-                raise Unknown(node.name + " of a checkbox")
-            html_form, input_name = page.input_name(page.numbered(argument.ref))
-            values = page.inputs.get(html_form, {})
-            if input_name not in values:
-                raise JsError("no input " + input_name)
-            field = page.fields.get(argument.ref.name)
-            return _date_part(node.name, None, values[input_name], (field.validation if field else "") or None, page.today)
-        if node.name == "dayoftheweek":
-            if not node.args or len(node.args) > 2 or not isinstance(node.args[0], (_Field, _Text)):
-                raise Unknown("dayoftheweek arguments")
-            first = node.args[0]
-            text = to_text(_evaluate(first, page))
-            if text.lower() in ("now", "today"):
-                clock = page.now if text.lower() == "now" else page.today
-                if clock is None:
-                    raise Unknown("clock")
-                text = clock
-            if isinstance(first, _Field) and len(node.args) == 1:
-                if first.ref.code or first.ref.event or first.ref.instance:
-                    raise Unknown("dayoftheweek of a qualified reference")
-                element = page.inputs.get("form", {}).get(first.ref.name)
-                if element is not None:
-                    field = page.fields.get(first.ref.name)
-                    text = _element_as_ymd(element, (field.validation if field else "") or None)
-            elif len(node.args) == 2:
-                raise Unknown("dayoftheweek with a second argument")
-            return _local_weekday(text)
-        if node.name == "calcdate":
-            return _calcdate([_evaluate(argument, page) for argument in node.args], page)
-        if node.name in ("not", "chkNullMath.pow"):
-            raise JsError(node.name + " is not defined")
-        if node.name not in _FUNCTION_NAMES:
-            raise Unknown(node.name)
-        raw_first = node.name in ("ismissingcode", "isblankormissingcode", "isblanknotmissingcode") or (node.name == "hasmissingcode" and len(node.args) == 1)
-        arguments = []
-        for index, argument in enumerate(node.args):
-            if raw_first and index == 0 and isinstance(argument, _Field) and not argument.ref.code:  # REDCap unwraps chkNull(field) inside these
-                html_form, name = page.input_name(page.numbered(argument.ref))
-                if name not in page.inputs.get(html_form, {}):
-                    raise JsError("no input " + name)
-                arguments.append(page.inputs[html_form][name])
-            else:
-                arguments.append(_evaluate(argument, page))
-        return _function(node.name, arguments, page.missing_codes)
+        return _evaluate_call(node, page)
     raise Unknown("node")
 
 
 @dataclass
 class BrowserOutcome:
     #: 'ok', 'error' (JavaScript throws; the page leaves the field as it is) or 'unknown'.
-    status: str
+    status: BrowserStatus
     value: JsValue = None
     reason: str = ""
 
@@ -1564,7 +1747,7 @@ def evaluate(text: str, page: BrowserPage) -> BrowserOutcome:
             raise JsError("syntax error: " + name)
         parsed = parse_js_logic(text)
         calculation = page.mode == "calculation"
-        if calculation and (scan.signed_exponent or _contains_unary_plus(parsed)):
+        if calculation and (scan.signed_exponent or _has_unary_plus(parsed)):
             raise JsError("syntax error")  # `+` is written `*1+1*` in a calculation
         with _deep_recursion():
             value = _evaluate(parsed, page)
@@ -1577,11 +1760,11 @@ def evaluate(text: str, page: BrowserPage) -> BrowserOutcome:
         return BrowserOutcome("unknown", reason=str(error))
     except RecursionError:
         return BrowserOutcome("unknown", reason="nesting too deep")
-    except Exception as error:  # last resort: a Python failure is not something the page does, so decline instead of crashing
-        return BrowserOutcome("unknown", reason="internal %s" % type(error).__name__)
+    except (ArithmeticError, ValueError, TypeError) as error:  # a numeric or conversion surprise is not something the page does: decline instead of crashing
+        return BrowserOutcome("unknown", reason=f"internal {type(error).__name__}")
 
 
-def shown(outcome: BrowserOutcome) -> Optional[bool]:
+def shown(outcome: BrowserOutcome) -> bool | None:
     """Is the field shown? ``applyBranchingLogicResult`` hides it when the result ``== false``. None when it is not known or the page's
     JavaScript threw (the field then keeps whatever state the page gave it)."""
     if outcome.status != "ok":
@@ -1589,7 +1772,7 @@ def shown(outcome: BrowserOutcome) -> Optional[bool]:
     return not loose_equals(outcome.value, False)
 
 
-def stored(outcome: BrowserOutcome, calculated_field: bool = True) -> Optional[str]:
+def stored(outcome: BrowserOutcome, calculated_field: bool = True) -> str | None:
     """What the page writes into a calculated field: a number, or blank; ``@CALCTEXT``/``@CALCDATE`` keep text (not 'NaN' or blank)."""
     if outcome.status != "ok":
         return None

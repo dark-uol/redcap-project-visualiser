@@ -5,7 +5,7 @@ import json
 import math
 import os
 import re
-from typing import Any, Dict, List
+from typing import Any
 
 from redcap_display import Engine
 from redcap_display.visibility import CLASSIC_EVENT_NAME
@@ -32,7 +32,7 @@ UNEXPLAINED = "unexplained"
 KNOWN_REASONS = (REFUSED_LOGIC, NO_DATA_IN_EVENT, NO_BLANK_INSTANCE)
 
 
-def no_value_reason(declined: Dict[str, str], field: str, instance_key: str) -> str:
+def no_value_reason(declined: dict[str, str], field: str, instance_key: str) -> str:
     """The engine's reason for declining the field (its instance's cell, else the field as a whole), or ``UNEXPLAINED`` when it gave none we know."""
     reason = declined.get(instance_key, declined.get(field))
     return reason if reason in KNOWN_REASONS else UNEXPLAINED
@@ -56,22 +56,22 @@ def load(name: str = "redcap_vectors.json") -> Any:
         return json.load(handle)
 
 
-def compact_ids(rows: List[Dict[str, Any]], verdicts: Any = ("MISMATCH",), limit: int = 60) -> str:
+def compact_ids(rows: list[dict[str, Any]], verdicts: Any = ("MISMATCH",), limit: int = 60) -> str:
     """The disagreeing probe ids, each once with how many rows, e.g. ``a1 x3, b2`` (for failure messages)."""
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     for row in rows:
         if row["verdict"] in verdicts:
             counts[row["probe"]] = counts.get(row["probe"], 0) + 1
-    shown = ["%s x%d" % (probe, number) if number > 1 else probe for probe, number in sorted(counts.items())]
-    return "%d rows, %d probes: %s%s" % (sum(counts.values()), len(counts), ", ".join(shown[:limit]), " ..." if len(shown) > limit else "")
+    shown = [f"{probe} x{number}" if number > 1 else probe for probe, number in sorted(counts.items())]
+    return f"{sum(counts.values())} rows, {len(counts)} probes: {', '.join(shown[:limit])}{' ...' if len(shown) > limit else ''}"
 
 
-def context_for(vectors: Dict[str, Any], record: Dict[str, Any], event: str, keep_filled: bool = False) -> Dict[str, Any]:
+def context_for(vectors: dict[str, Any], record: dict[str, Any], event: str, keep_filled: bool = False) -> dict[str, Any]:
     """The record as REDCap stores it: only what was saved (nothing is filled in), read the way REDCap's server reads it."""
     project = vectors["project"]
     form_of = {item["variable"]: item["form"] for item in project["fields"]}
     form_of.update({item["id"] + "_complete": item["id"] for item in project["forms"]})
-    values: Dict[str, Dict[str, Any]] = {}
+    values: dict[str, dict[str, Any]] = {}
     for name, data in record["events"].items():
         stored = {key: value for key, value in data.items() if value not in ("", [])}
         if stored:
@@ -88,7 +88,7 @@ def context_for(vectors: Dict[str, Any], record: Dict[str, Any], event: str, kee
                   "[record-dag-name]": "group_a" if in_group else "", "[record-dag-label]": dag["name"] if in_group else "", "[record-dag-id]": "1" if in_group else ""}
     for number, name in enumerate([item["id"] for item in project["events"]] or [CLASSIC_EVENT_NAME], 1):   # a classic project has the one event REDCap calls event_1_arm_1
         values.setdefault(name, {})["[event-id]"] = str(number)
-    instances: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    instances: dict[str, dict[str, dict[str, Any]]] = {}
     definitions = {item["id"]: item for item in project["events"]}
     for name, forms in record["repeat"].items():
         for form, numbered in forms.items():
@@ -122,7 +122,7 @@ def same_value(python_value, redcap_value) -> bool:
 class _RecordLookup:
     """What the logic reads from one event of a record, for asking the logic module itself why it declines (plain references only)."""
 
-    def __init__(self, values: Dict[str, Any], today: str) -> None:
+    def __init__(self, values: dict[str, Any], today: str) -> None:
         self.values = values
         self.today = today
 
@@ -133,7 +133,7 @@ class _RecordLookup:
         return None
 
 
-def declined_as_invalid_utf8(logic: str, values: Dict[str, Any], today: str) -> bool:
+def declined_as_invalid_utf8(logic: str, values: dict[str, Any], today: str) -> bool:
     """True when the engine declines ``logic`` because its text is a multibyte character cut in two: REDCap stores invalid UTF-8, which text here
     cannot hold, so the module says ``unsupported: invalid-utf8`` rather than guess (``evaluate_value`` names the reason; the results do not)."""
     from redcap_display.logic import evaluate_value
@@ -142,14 +142,14 @@ def declined_as_invalid_utf8(logic: str, values: Dict[str, Any], today: str) -> 
     return value is None and "invalid-utf8" in unsupported
 
 
-def replay(vectors: Dict[str, Any]) -> List[Dict[str, Any]]:
+def replay(vectors: dict[str, Any]) -> list[dict[str, Any]]:
     """One entry per compared result: {probe, logic, record, event, instance, redcap, python, verdict}."""
     engine = Engine({**vectors["project"], "formLogic": []})   # a field's own logic, apart from form display logic
     engine_with_form_logic = Engine(vectors["project"])
     probes = {probe["id"]: probe for probe in vectors["probes"]}
     records = {record["name"]: record for record in vectors["records"]}
-    cache: Dict[Any, Dict[str, Any]] = {}
-    cache_fdl: Dict[Any, Dict[str, Any]] = {}
+    cache: dict[Any, dict[str, Any]] = {}
+    cache_fdl: dict[Any, dict[str, Any]] = {}
     rows = []
     for result in vectors["results"]:
         probe = probes[result["probe"]]
@@ -162,7 +162,7 @@ def replay(vectors: Dict[str, Any]) -> List[Dict[str, Any]]:
             if key not in cache_fdl:
                 cache_fdl[key] = engine_with_form_logic.evaluate_full(context_for(vectors, records[result["record"]], result["event"], keep))
             outcome = cache_fdl[key]
-        field = probe["field"] if result["instance"] is None else "%s#%d" % (probe["field"], result["instance"])
+        field = probe["field"] if result["instance"] is None else f"{probe['field']}#{result['instance']}"
         row = {"probe": result["probe"], "logic": probe["logic"], "kind": probe["kind"], "record": result["record"], "event": result["event"], "instance": result["instance"]}
         absent = {"state": "absent"}   # the engine gave no result for this field at all: a disagreement, reported, not a crash
         if result["type"] is None and probe["kind"] == "branching" or result["threw"] or result.get("errors"):
@@ -212,7 +212,7 @@ def replay(vectors: Dict[str, Any]) -> List[Dict[str, Any]]:
     return rows
 
 
-def replay_tags(vectors: Dict[str, Any]) -> List[Dict[str, Any]]:
+def replay_tags(vectors: dict[str, Any]) -> list[dict[str, Any]]:
     """Action tags (``redcap_action_tag_vectors.json``): each probe's whole annotation sits on a text field; REDCap says what a drawn form puts
     in the blank field (``value``; ``truth``: the form already had data, so ``@DEFAULT`` does nothing). Compared with the engine's derived
     value (derive and complete). A row is MISMATCH (a different value), unknown (the engine declines) or match.
@@ -235,7 +235,7 @@ def replay_tags(vectors: Dict[str, Any]) -> List[Dict[str, Any]]:
     with_project = {**vectors, "project": project}
     probes = {probe["id"]: probe for probe in vectors["probes"]}
     records = {record["name"]: record for record in vectors["records"]}
-    cache: Dict[Any, Dict[str, Any]] = {}
+    cache: dict[Any, dict[str, Any]] = {}
     rows = []
     for result in vectors["results"]:
         probe = probes[result["probe"]]
@@ -247,7 +247,7 @@ def replay_tags(vectors: Dict[str, Any]) -> List[Dict[str, Any]]:
             context = context_for(with_project, records[result["record"]], result["event"])
             context["now"] = vectors["today"] + " 12:00:00"
             cache[key] = engine.evaluate_full(context)
-        field = probe["field"] if result["instance"] is None else "%s#%d" % (probe["field"], result["instance"])
+        field = probe["field"] if result["instance"] is None else f"{probe['field']}#{result['instance']}"
         got = cache[key]["derived"].get(field)
         expected = result["value"] or ""
         clock_kept = None

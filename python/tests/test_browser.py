@@ -36,7 +36,7 @@ class DeepNesting(unittest.TestCase):
     def test_if_nested_a_hundred_deep(self):
         logic = "1"
         for number in range(1, 101):
-            logic = "if([a]=%d,%d,%s)" % (number, number, logic)
+            logic = f"if([a]={number},{number},{logic})"
         self.assertEqual(stored(evaluate(logic, make_page())), "5")
 
     def test_absurd_nesting_is_unknown_not_a_crash(self):
@@ -66,7 +66,7 @@ class ConcurrentRecursionLimit(unittest.TestCase):
     def test_two_threads_evaluate_deep_logic_and_the_limit_is_restored(self):
         logic = "1"
         for number in range(1, 101):
-            logic = "if([a]=%d,%d,%s)" % (number, number, logic)
+            logic = f"if([a]={number},{number},{logic})"
         before = sys.getrecursionlimit()
         start = threading.Barrier(2)
         results, errors = [], []

@@ -96,13 +96,13 @@ class AnInstanceAfterALabel(unittest.TestCase):
     def test_label_and_value_of_a_field_on_a_page_without_instances(self):
         self.assertEqual(derived("@SETVALUE='[dd:label][1]'", values={CLASSIC: {"dd": "2"}})["t"], "Option 2")
         self.assertEqual(derived("@SETVALUE='[dd:value][1]'", values={CLASSIC: {"dd": "2"}})["t"], "2")
-        self.assertEqual(derived("@SETVALUE='[%s][dd:label][1]'" % CLASSIC, values={CLASSIC: {"dd": "2"}})["t"], "Option 2")
+        self.assertEqual(derived(f"@SETVALUE='[{CLASSIC}][dd:label][1]'", values={CLASSIC: {"dd": "2"}})["t"], "Option 2")
 
     def test_the_labels_of_the_boxes_ticked_in_an_instance(self):
         instances = {CLASSIC: {"rep": {"1": {"rcb": ["1"]}, "2": {"rcb": ["1", "2"]}}}}
         self.assertEqual(derived("@SETVALUE='[rcb:label][1]'", instances=instances)["t"], "Option 1")
         self.assertEqual(derived("@SETVALUE='[rcb:label][2]'", instances=instances)["t"], "Option 1, Option 2")
-        self.assertEqual(derived("@SETVALUE='[%s][rcb:label][2]'" % CLASSIC, instances=instances)["t"], "Option 1, Option 2")
+        self.assertEqual(derived(f"@SETVALUE='[{CLASSIC}][rcb:label][2]'", instances=instances)["t"], "Option 1, Option 2")
 
 
 class ANewInstance(unittest.TestCase):

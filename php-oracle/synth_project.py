@@ -52,6 +52,11 @@ DEMO = [  # (variable, field type, validation, choices)
     ("u3", "text", "", None),
     ("u4", "text", "", None),
     ("u5", "text", "", None),
+    ("w1", "text", "", None),   # number-like text (record r6, fourth round)
+    ("w2", "text", "", None),
+    ("w3", "text", "", None),
+    ("w4", "text", "", None),
+    ("w5", "text", "", None),
 ]
 REP = [("rv", "text", "", None), ("rn", "text", "number", None), ("rcb", "checkbox", "", ["1", "2", "3"])]
 VIS = [("vv", "text", "", None), ("vn", "text", "number", None)]
@@ -170,6 +175,24 @@ THIRD_EXPRESSIONS += ["'%s' * 1" % _NINES_309, "'%s' * 1" % _NINES_400, "'%s' * 
 THIRD_EXPRESSIONS += ["round(-0.0001,2)", "concat(round(-0.0001,2),'')", "round(-0.4)"]
 EXPRESSIONS += THIRD_EXPRESSIONS
 
+# --- open questions (fourth round): appended, so the ids of the probes above are unchanged ------------------------------------------
+# number-like text in fields (record r6): a sign or a separator inside a radix literal, a space, plain hex, hex past the range of a double
+NUMBER_LIKE_VALUES = {"w1": "0x-1", "w2": "0x1_0", "w3": "0b 1", "w4": "0x10", "w5": "0x" + "f" * 300}
+_DIGITS_4400 = "1" + "0" * 4400   # past Python's 4300-digit limit for int()
+FOURTH_EXPRESSIONS = []
+# 1. mod of an integer past 2^53, and of negative operands
+FOURTH_EXPRESSIONS += ["mod(9007199254740993, 2)", "mod(9007199254740993, 2) = 1", "mod(-7, 3)", "mod(-7, 3) = -1", "mod(7, -3)", "mod(7, -3) = 1"]
+# 2. calcdate of a date with a digit separator or non-ASCII digits, and a plain one
+FOURTH_EXPRESSIONS += ["calcdate('2_024-01-01', 1, 'd')", "calcdate('\uff12\uff10\uff12\uff14-01-01', 1, 'd')", "calcdate('2024-01-01', 1, 'd')", "calcdate('2024-01-01', 1, 'd') = '2024-01-02'"]
+# 3. dayoftheweek of texts strtotime reads and ISO dates do not (and the other way round)
+FOURTH_EXPRESSIONS += ["dayoftheweek('%s')" % text for text in ("20240101", "2024-W01-1", "2024-01-01 10:00", "2024-01-01", "2024-02-30", "2024-1-1", "2024/01/01", "01/02/2024", "2024-01-01T10:00", "2024-13-01", "tomorrow", "abc", "2024-01-01x", " 2024-01-01")]
+# 4. a number literal of more than 4300 digits
+FOURTH_EXPRESSIONS += [_DIGITS_4400, _DIGITS_4400 + " > 1", "[a] < " + _DIGITS_4400, "concat(%s,'')" % _DIGITS_4400, _DIGITS_4400 + " = " + _DIGITS_4400]
+# 5. the page's text-to-number of number-like field values; powers that divide by zero or overflow negatively; a rounded negative zero
+FOURTH_EXPRESSIONS += ["[%s] * 1" % variable for variable in NUMBER_LIKE_VALUES] + ["[%s] * 1 = 16" % variable for variable in NUMBER_LIKE_VALUES] + ["[w4] + 1", "[w4] - 1", "[w5] * 1 > 1"]
+FOURTH_EXPRESSIONS += ["(-10)^(309)", "(-10)^(309) < 0", "(0)^(-1) > 1", "round(-0.0001,2) = 0", "roundup(-0.0001,2)", "rounddown(0.0001,2)", "round(-0.0001)", "concat(round(-0.0001),'')", "concat(roundup(-0.0001,2),'')"]
+EXPRESSIONS += FOURTH_EXPRESSIONS
+
 SMART_AND_EVENTS = """
 [event-name] = 'baseline_arm_1'|[event-name] = 'followup_arm_1'|[arm-name] = 'Arm 1'|[arm-label] = 'Arm 1'|[instrument-label] = 'pr'|[user-name] = ''|[project-id] = 1|[redcap-version] <> ''|[is-form] = 1|[is-survey] = 0|[record-dag-name] = ''|[first-event-name] = 'baseline_arm_1'|[last-event-name] = 'enrol_arm_2'|[previous-event-name] = 'baseline_arm_1'|[next-event-name] = 'followup_arm_1'|[event-id] > 0|[arm-number] = 2|[event-name] <> ''|[event-label] = 'Baseline'|[arm-number] = 1|[arm-label] = 'Arm 1'|[record-name] = 'r1'|[instrument-name] = 'pr'|[event-number] = 1
 [baseline_arm_1][a] = 5|[followup_arm_1][a] = 7|[enrol_arm_2][a] = 9|[followup_arm_1][a] + [baseline_arm_1][a] = 12|[baseline_arm_1][a] = [followup_arm_1][a]|[enrol_arm_2][a] = ''|[followup_arm_1][a] = ''
@@ -198,6 +221,9 @@ CALCTEXTS += ["length([u5])", "trim([u5])", "length(trim([u5]))", "upper([u5])",
 # third round (appended): 1. a leading plus, 2. ordering comparisons of a cut multibyte character (the server cuts bytes: left([u3],1) is one byte of a 3-byte character)
 CALCTEXTS += ["+5", "+[a]", "concat(+5,'')", "+[s]",
               "if(left([u3],1) < 'z', 'lt', 'ge')", "if(left([u3],1) > left([u3],2), 'gt', 'le')", "if(left([u4],1) < left([u3],1), 'lt', 'ge')", "if(left([u3],1) = left([u3],1), 'eq', 'ne')"]
+# fourth round (appended): the text of the answers above (a calculation keeps 14 digits; @CALCTEXT keeps the text)
+CALCTEXTS += ["mod(9007199254740993, 2)", "mod(-7, 3)", "mod(7, -3)", "dayoftheweek('20240101')", "dayoftheweek('2024-W01-1')", "dayoftheweek('2024-01-01 10:00')", "dayoftheweek('2024-01-01')", "dayoftheweek('2024-02-30')",
+              _DIGITS_4400, "concat(%s,'')" % _DIGITS_4400] + ["[%s] * 1" % variable for variable in NUMBER_LIKE_VALUES] + ["[w4] + 1", "(-10)^(309)", "(0)^(-1)", "round(-0.0001,2)", "round(-0.0001)", "roundup(-0.0001,2)"]
 IF_CONDITIONS = {
     "pr": ["[a] = 5", "[a] > [b]", "[blank] = ''", "[s] = 'abc'", "contains([s], 'b')", "[cb(1)] = 1", "[dd] = 2", "datediff([dymd], '2024-03-10', 'd') > 20", "[event-name] = 'baseline_arm_1'",
            "[followup_arm_1][a] = 7", "[rv][2] = 'y'", "[a]", "[a] = 5 and [b] = 0", "[a] <> [b]", "[a] = 'NA'",
@@ -217,6 +243,8 @@ REPEATING_CALCS = {"rep": ["[rn] * 2", "[rn] + [rn][previous-instance]", "[a] + 
 REPEATING_CALCTEXTS = {"rep": ["[form-url:rep]", "[form-url:pr]"]}
 CALCDATES = ["[dymd], 3, 'd'", "[dymd], -1, 'M'", "'2024-02-29', 1, 'y'", "[blank], 1, 'd'", "[dymd], 1, 'y'", "[dymd], 2, 'M'", "[dt], 1, 'h'", "[dymd], 7, 'd', 'date'",
              "[dymd], 1000000000, 'd'", "[dymd], 100000, 'y'", "[dymd], -100000, 'y'", "[dymd], 1000000, 'M'", "[dymd], 3000000, 'd'", "[dymd], -1000000, 'd'", "[dt], 1000000000, 'h'", "[dymd], 1e9, 'd'", "[dymd], 8000, 'y'", "[dymd], 7980, 'y'"]
+# fourth round (appended): a digit separator and non-ASCII digits in the date, and the plain date
+CALCDATES += ["'2_024-01-01', 1, 'd'", "'\uff12\uff10\uff12\uff14-01-01', 1, 'd'", "'2024-01-01', 1, 'd'"]
 
 INSTANCE_PROBES = """
 [rv] = 'x'|[rn] > 5|[rv][current-instance] = 'x'|[rv][previous-instance] = 'x'|[rv][next-instance] = 'y'|[rv][first-instance] = 'x'|[rv][last-instance] = 'x'|[rv][1] = 'x'|[rv][2] = 'y'|[rv][9] = ''
@@ -288,7 +316,7 @@ RECORDS = [
     },
     {   # non-ASCII text (second round)
         "name": "r6",
-        "events": {"baseline_arm_1": dict(UNICODE_VALUES)},   # also the only record in a data access group (see "dag" in build())
+        "events": {"baseline_arm_1": {**UNICODE_VALUES, **NUMBER_LIKE_VALUES}},   # also the only record in a data access group (see "dag" in build())
         "repeat": {},
     },
 ]
@@ -343,7 +371,7 @@ def probes():
     for index, annotation in enumerate(TAGRAW_ANNOTATIONS):
         result.append({"id": "tg%d" % index, "field": "ptg_%d" % index, "kind": "tagraw", "form": "pr", "logic": annotation, "events": ["baseline_arm_1", "followup_arm_1"]})
         result.append({"id": "tr%d" % index, "field": "ptr_%d" % index, "kind": "tagraw", "form": "rep", "logic": annotation, "events": ["baseline_arm_1"]})
-    for name, _label, _arm, _arm_name, repeating, event_forms in EVENTS:
+    for name, _label, _arm, _arm_name, _repeating, event_forms in EVENTS:
         if True:
             for form in event_forms:
                 result.append({"id": "g_%s_%s" % (name, form), "field": "form:" + form, "kind": "fdl", "form": form, "logic": "", "events": [name]})
@@ -392,7 +420,6 @@ def parsed():
     return {
         "forms": [{"id": form, "repeating": False} for form in forms],
         "fields": [{**{key: value for key, value in item.items() if key != "choices"}, "choices": [{"code": code, "label": "Option " + code} for code in item["choices"]]} for item in fields()],
-        "formLogic": [],
         "events": [{"id": name, "label": label, "arm": arm, "armName": arm_name, "forms": list(event_forms), "repeating": repeating}
                    for name, label, arm, arm_name, repeating, event_forms in EVENTS],
         "repeatingInstruments": [{"form": form, "event": event} for form, event in REPEATING_INSTRUMENTS],

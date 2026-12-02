@@ -6,7 +6,7 @@ because every case evaluates the whole project.
 
 REDCap is the reference. Cases REDCap could not take (data refused on save, logic rejected, errors logged) are reported
 separately and never counted as a match."""
-import json, math, os, re, sys, collections
+import json, math, os, sys, collections
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, '..', 'python'))
 from redcap_display import Engine  # noqa: E402

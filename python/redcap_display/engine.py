@@ -10,17 +10,19 @@ from __future__ import annotations
 import itertools
 import json
 import re
-from typing import Any, Callable, Dict, Mapping, Optional, Union
+from typing import Any
+from collections.abc import Callable, Mapping
 
-from .logic import INSTANCE_NAMES, _parse_injected_now, _parse_injected_today
+from .browser_page import BrowserProject, build_page, evaluate_page, piped_environment, piped_smart
+from .logic import INSTANCE_NAMES, parse_injected_now, parse_injected_today
 from .queries import Project
-from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityOutcome, _js_strip, build_model, evaluate_visibility_full
+from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityOutcome, EVENT_NEIGHBOUR_NAMES, SESSION_DEFAULTS, _js_strip, build_model, evaluate_visibility_full
 
 
 _HYPHENATED_SMART = re.compile(r"\[([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?::[^\]]*)?\]")   # ``[user-name]``, ``[form-url:demo]``
 
 
-def _info_to_json(info: VisibilityInfo) -> Dict[str, Any]:
+def _info_to_json(info: VisibilityInfo) -> dict[str, Any]:
     return {
         "state": info.state,
         "reasons": list(info.reasons),
@@ -32,16 +34,16 @@ def _info_to_json(info: VisibilityInfo) -> Dict[str, Any]:
     }
 
 
-def _under_classic_event(by_event: Mapping[str, Any]) -> Dict[str, Any]:
+def _under_classic_event(by_event: Mapping[str, Any]) -> dict[str, Any]:
     """``by_event`` with what is kept under ``""`` (no event) moved under ``event_1_arm_1``, the event of a project that has none; what is already
     under that name wins."""
-    moved: Dict[str, Any] = {key: value for key, value in by_event.items() if key != ""}
+    moved: dict[str, Any] = {key: value for key, value in by_event.items() if key != ""}
     if "" in by_event:
         moved[CLASSIC_EVENT_NAME] = {**by_event[""], **moved.get(CLASSIC_EVENT_NAME, {})}
     return moved
 
 
-def _both_classic_keys(by_event: Mapping[str, Any], what: str) -> Dict[str, Any]:
+def _both_classic_keys(by_event: Mapping[str, Any], what: str) -> dict[str, Any]:
     """``by_event`` for a project without events, where ``""`` (no event) and ``event_1_arm_1`` name the same one event: both keys hold the union of
     the two, so a reader that looks under either finds everything. Entries present under both with different content are a contradiction, and raise
     ``ValueError`` (a caller giving both keys means one of them to win, and the engine does not guess which). Smart-variable entries (``[name]``) are
@@ -49,7 +51,7 @@ def _both_classic_keys(by_event: Mapping[str, Any], what: str) -> Dict[str, Any]
     plain, named = by_event.get("", {}), by_event.get(CLASSIC_EVENT_NAME, {})
     for key in plain.keys() & named.keys():
         if not key.startswith("[") and _comparable(plain[key]) != _comparable(named[key]):
-            raise ValueError("%s of a project without events are given under both \"\" and \"%s\" and disagree at %r" % (what, CLASSIC_EVENT_NAME, key))
+            raise ValueError(f"{what} of a project without events are given under both \"\" and \"{CLASSIC_EVENT_NAME}\" and disagree at {key!r}")
     merged = {**plain, **named}
     return {**by_event, "": merged, CLASSIC_EVENT_NAME: dict(merged)}
 
@@ -70,8 +72,8 @@ def _refuse_metadata_without_validation_or_codes(project: Mapping[str, Any]) -> 
     for key in ("validation", "choices"):
         lacking = [str(item.get("variable", "?")) for item in project.get("fields", []) if key not in item]
         if lacking:
-            shown = ", ".join(lacking[:10]) + (" and %d more" % (len(lacking) - 10) if len(lacking) > 10 else "")
-            problems.append("%d field(s) have no %s key (%s)" % (len(lacking), key, shown))
+            shown = ", ".join(lacking[:10]) + (f" and {len(lacking) - 10} more" if len(lacking) > 10 else "")
+            problems.append(f"{len(lacking)} field(s) have no {key} key ({shown})")
     if problems:
         raise ValueError("the project metadata is out of date, so it would be read with the wrong semantics: " + "; ".join(problems)
                          + ". Build it as pythonMetadata() in src/lib/pythonEngine.ts does.")
@@ -80,7 +82,7 @@ def _refuse_metadata_without_validation_or_codes(project: Mapping[str, Any]) -> 
 class Engine:
     """Visibility for one project. ``parsed`` is the ``ParsedODM`` that ``src/lib/parser.ts`` produces, as a dict or JSON text."""
 
-    def __init__(self, parsed: Union[str, Mapping[str, Any]], environment: Optional[Mapping[str, str]] = None) -> None:
+    def __init__(self, parsed: str | Mapping[str, Any], environment: Mapping[str, str] | None = None) -> None:
         """``environment`` is set once for the installation: the smart variables that identify it (``{"user-name": "alice", "project-id": "12",
         "redcap-version": "16.0.56", ...}``, plain values, as ``environment`` in ``evaluate_browser``). Anything also given in a call wins.
 
@@ -90,12 +92,12 @@ class Engine:
         _refuse_metadata_without_validation_or_codes(project)
         self._model = build_model(project)
         self._parsed = project
-        self._project: Optional[Project] = None   # the dependency model and its queries, built on the first call that needs it
+        self._project: Project | None = None   # the dependency model and its queries, built on the first call that needs it
         self._environment = dict(environment or {})
-        self._browser_project: Optional[Any] = None   # the page's view of the model, built on the first ``evaluate_browser``
+        self._browser_project: Any | None = None   # the page's view of the model, built on the first ``evaluate_browser``
 
     @classmethod
-    def from_xml(cls, text: str, environment: Optional[Mapping[str, str]] = None, progress: Optional[Callable[[str], None]] = None) -> "Engine":
+    def from_xml(cls, text: str, environment: Mapping[str, str] | None = None, progress: Callable[[str], None] | None = None) -> Engine:
         """Load a REDCap CDISC ODM metadata file: parse it (``odm.parse_odm``) and build the dependency model, kept in memory. ``progress`` is told
         which stage has begun: ``"parsing"``, ``"building"``, ``"preparing"`` (the evaluation model)."""
         project = Project.from_xml(text, progress)
@@ -112,7 +114,7 @@ class Engine:
             self._project = Project(self._parsed)
         return self._project
 
-    def handle(self, request: Union[str, Mapping[str, Any]]) -> Any:
+    def handle(self, request: str | Mapping[str, Any]) -> Any:
         """One request about the model, as plain JSON-serialisable data. ``request["kind"]`` is one of:
 
         * ``catalogue`` / ``summary`` / ``analysis``: the project and its nodes, load counts, and the analysis (worked out once).
@@ -130,7 +132,7 @@ class Engine:
             return self.evaluate_full(data["context"], explain_all=True)
         return self.project.handle(data)
 
-    def handle_json(self, request: Union[str, Mapping[str, Any]]) -> str:
+    def handle_json(self, request: str | Mapping[str, Any]) -> str:
         """``handle`` as JSON text, the one call the browser makes across the bridge."""
         return json.dumps(self.handle(request))
 
@@ -140,10 +142,10 @@ class Engine:
             return list(info.forms)
         return [] if self._model.events else self._model.classic_event().forms
 
-    def _instances_for_evaluate(self, instances: Mapping[str, Any]) -> Dict[str, Any]:
+    def _instances_for_evaluate(self, instances: Mapping[str, Any]) -> dict[str, Any]:
         """``{event: {form: {instance: {variable: value}}}}`` as ``evaluate`` reads it: one entry per form. Form ``""`` (every form of a
         repeating event) is spread over the event's forms, and an entry under a form's own name wins."""
-        normalised: Dict[str, Any] = {}
+        normalised: dict[str, Any] = {}
         for event, forms in instances.items():
             definition = self._model.event(event)
             spread = dict(forms)
@@ -154,17 +156,17 @@ class Engine:
             normalised[event] = spread
         return normalised
 
-    def _instances_for_browser(self, instances: Mapping[str, Any]) -> Dict[str, Any]:
+    def _instances_for_browser(self, instances: Mapping[str, Any]) -> dict[str, Any]:
         """The same shape as ``evaluate_browser`` reads it: a repeating event's instances under form ``""`` (the instances of its forms share their
         numbers, so per-form entries are merged into one)."""
-        normalised: Dict[str, Any] = {}
+        normalised: dict[str, Any] = {}
         for event, forms in instances.items():
             definition = self._model.event(event)
             if definition is None or not definition.repeating or set(forms) <= {""}:
                 normalised[event] = dict(forms)
                 continue
-            merged: Dict[str, Dict[str, Any]] = {}
-            for form, numbered in forms.items():
+            merged: dict[str, dict[str, Any]] = {}
+            for _form, numbered in forms.items():
                 for number, values in numbered.items():
                     merged.setdefault(str(number), {}).update(values)
             if "" in forms:
@@ -173,10 +175,10 @@ class Engine:
             normalised[event] = {"": merged}
         return normalised
 
-    def logic_texts(self, event: Optional[str]) -> list:
+    def logic_texts(self, event: str | None) -> list:
         """Every condition the What if tab shows for the viewed event, as ``(text, form)``: each field's branching logic (trimmed) and each form
         display rule that applies in the event (``computeVisibilityLogic``)."""
-        texts: Dict[str, Optional[str]] = {}
+        texts: dict[str, str | None] = {}
         for info in self._model.fields.values():
             text = _js_strip(info.branching)
             if text:
@@ -188,10 +190,14 @@ class Engine:
                     texts.setdefault(rule, node.form)
         return list(texts.items())
 
-    def _run(self, context: Union[str, Mapping[str, Any]], explain_all: bool = False) -> VisibilityOutcome:
+    def _run(self, context: str | Mapping[str, Any], explain_all: bool = False) -> VisibilityOutcome:
         data = json.loads(context) if isinstance(context, str) else context
         if self._environment:
-            data = {**data, "values": {**data.get("values", {}), "": {**{"[" + name + "]": value for name, value in self._environment.items()}, **data.get("values", {}).get("", {})}}}
+            event_values = data.get("values", {})
+            environment_values = {"[" + name + "]": value for name, value in self._environment.items()}
+            current_environment_values = event_values.get("", {})
+            merged_values = {**event_values, "": {**environment_values, **current_environment_values}}
+            data = {**data, "values": merged_values}
         values = data.get("values", {})
         instances = self._instances_for_evaluate(data.get("instances") or {})
         if data.get("complete") and not self._model.events:
@@ -220,7 +226,7 @@ class Engine:
             outcome.parts = {text: judged for text, judged in outcome.parts.items() if text in wanted}
         return outcome
 
-    def evaluate(self, context: Union[str, Mapping[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    def evaluate(self, context: str | Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         """``context`` is ``{"values": {event: {variable: value}}, "mode": "form"|"survey", "event": id|null, "today": "YYYY-MM-DD"}``.
 
         ``today`` is optional and is what ``"today"`` means in logic; without it the system clock's local date is used.
@@ -238,7 +244,7 @@ class Engine:
         """
         return self.evaluate_full(context)["results"]
 
-    def evaluate_full(self, context: Union[str, Mapping[str, Any]], explain_all: bool = False) -> Dict[str, Any]:
+    def evaluate_full(self, context: str | Mapping[str, Any], explain_all: bool = False) -> dict[str, Any]:
         """What ``evaluate`` returns, as ``results``, plus ``blank``: the fields the evaluation treated as blank (sorted), and
         ``derived``: the value of each calculated or defaulted field that came from its inputs, by variable, in the viewed event, and
         ``parts``: for each condition judged in the viewed event (by its text), its top-level ``and`` / ``or`` parts as
@@ -257,11 +263,11 @@ class Engine:
             "declined": dict(outcome.declined),
         }
 
-    def evaluate_json(self, context: Union[str, Mapping[str, Any]]) -> str:
+    def evaluate_json(self, context: str | Mapping[str, Any]) -> str:
         """``evaluate_full`` as JSON text, the one call the browser makes across the bridge."""
         return json.dumps(self.evaluate_full(context))
 
-    def evaluate_browser(self, context: Union[str, Mapping[str, Any]]) -> Dict[str, Any]:
+    def evaluate_browser(self, context: str | Mapping[str, Any]) -> dict[str, Any]:
         """What REDCap's data entry *page* does with the record's logic (JavaScript semantics, see ``browser.py``), for every form of one event.
 
         ``context``: ``{"event": id, "record": name, "values": {event: {variable: value}}, "instances": {...}, "today": "YYYY-MM-DD",
@@ -276,8 +282,6 @@ class Engine:
         calculation is ``{"kind": "calc" | "calctext" | "calcdate", "status": "ok" | "error" | "unknown", "value"}``, the text the page writes into the
         field. ``unknown`` means this module declines (``reason``), never a guess.
         """
-        from .browser_page import BrowserProject, build_page, evaluate_page, piped_environment, piped_smart
-
         data = json.loads(context) if isinstance(context, str) else context
         # the constructor's values and the call's are both plain and piped the same way; the call's win
         environment = {**piped_environment(self._environment), **piped_environment(data.get("environment"))}
@@ -298,19 +302,19 @@ class Engine:
         # no clock, as it is for ``evaluate`` (ClockUnknown), and stays unknown rather than invented
         today = data.get("today")
         if today is not None:
-            _parse_injected_today(today)
+            parse_injected_today(today)
         now = data.get("now") or None
         if now is not None:
-            _parse_injected_now(now)
-        pages: Dict[str, Any] = {}
+            parse_injected_now(now)
+        pages: dict[str, Any] = {}
         info = self._model.event(event)
         for form in self._forms_of_event(event, info):
             repeats = project.is_repeating(event, form)
-            numbers = saved.get((event, "" if event in project.repeating_events else form), []) or [1] if repeats else [None]
+            numbers = (saved.get((event, "" if event in project.repeating_events else form), []) or [1]) if repeats else [None]
             for number in numbers:
                 smart = piped_smart(project, data.get("record", ""), event, form, number, saved, environment)
                 page = build_page(project, record, event, form, number, today=today, now=now, smart=smart, record_name=data.get("record") or None)
-                key = form if number is None else "%s#%d" % (form, number)
+                key = form if number is None else f"{form}#{number}"
                 pages[key] = {}
                 for result in evaluate_page(project, page):
                     if result["kind"] == "branching":
@@ -322,12 +326,12 @@ class Engine:
 
     def required_environment(self) -> list:
         """The smart variables the project's logic and annotations use that depend on the session or the server, not on the project or the record
-        (``[user-name]``, ``[user-fullname]``, ``[project-id]``, ``[survey-queue-url]`` ...): the ones the caller must supply, as ``values[""]["[name]"]`` for
-        ``evaluate`` or in ``environment`` for ``evaluate_browser``. Those with a REDCap-verified value of nothing (no role, no DAG, no survey, not a form or survey: ``SESSION_DEFAULTS``) are not listed. Logic that uses a listed one the caller leaves out is ``unknown``, never guessed."""
-        from .visibility import _EVENT_NEIGHBOUR_NAMES, SESSION_DEFAULTS
-
+        (``[user-name]``, ``[user-fullname]``, ``[project-id]``, ``[survey-queue-url]`` ...): the ones the caller must supply,
+        as ``values[""]["[name]"]`` for ``evaluate`` or in ``environment`` for ``evaluate_browser``. Those with a REDCap-verified value
+        of nothing (no role, no DAG, no survey, not a form or survey: ``SESSION_DEFAULTS``) are not listed. Logic that uses a listed one
+        the caller leaves out is ``unknown``, never guessed."""
         # the engine derives these from the model and the viewed event (or, for the page, from the record), so the caller never supplies them
-        derived_here = set(SESSION_DEFAULTS) | _EVENT_NEIGHBOUR_NAMES | {
+        derived_here = set(SESSION_DEFAULTS) | EVENT_NEIGHBOUR_NAMES | {
             "event-name", "event-label", "event-number", "arm-number", "arm-label", "record-name", "instrument-name", "instrument-label",
         } | INSTANCE_NAMES
         # nothing pipes these, so REDCap leaves them as written: a caller cannot supply them either (``event-1`` is not an event smart variable)
