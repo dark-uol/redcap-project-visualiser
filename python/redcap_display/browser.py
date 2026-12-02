@@ -13,6 +13,7 @@ parser rejects. Nothing here is used unless a caller asks for it.
 Values are JavaScript's: float (every number), str, bool, and None for ``undefined``.
 """
 
+import calendar
 import functools
 import math
 import re
@@ -989,13 +990,29 @@ def _local_weekday(text: str) -> JsValue:
     a year of 0-99 means 2000-2049 for 0-49 and 1950-1999 for 50-99), run with the local zone at UTC as REDCap's recorded vectors were."""
     if text == "" or not re.search(r"\d", text):
         return "NaN"  # nothing a Date could read (a missing data code such as NA)
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+    # what else REDCap's page was recorded reading (redcap_browser_vectors.json, dayoftheweek probes; Node, zone UTC): an Invalid Date for
+    # '20240101', '2024-W01-1' and a letter after the date ('2024-01-01x'); spaces around the text are skipped; 'T' before the time, a one-digit
+    # month or day, 'Y/m/d' and 'm/d/Y' are local dates
+    if re.fullmatch(r"[0-9]{8}|[0-9]{4}-W[0-9]{2}-[0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}[A-SU-Ya-su-y]", text):
+        return "NaN"
+    text = text.strip(" ")
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
         text += " 00:00:00"
-    found = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?", text)
-    if not found:
+    if "T" in text:   # only the ISO date-time form was recorded with a 'T', and only with a day the month has
+        iso = re.fullmatch(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", text)
+        if not iso or not 1 <= int(iso.group(2)) <= 12 or not 1 <= int(iso.group(3)) <= calendar.monthrange(int(iso.group(1)), int(iso.group(2)))[1]:
+            raise Unknown("date text format")
+        text = text.replace("T", " ")
+    clock = r"(?: ([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)?"
+    found = re.fullmatch(r"([0-9]{4})[-/]([0-9]{1,2})[-/]([0-9]{1,2})" + clock, text)
+    order = (1, 2, 3)
+    if found is None:
+        found = re.fullmatch(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})" + clock, text)
+        order = (3, 1, 2)
+    if not found or ("-" in text and "/" in text[:10]):
         raise Unknown("date text format")
-    year, month, day, hour, minute = (int(found.group(index)) for index in range(1, 6))
-    second = int(found.group(6) or 0)
+    year, month, day = (int(found.group(index)) for index in order)
+    hour, minute, second = (int(found.group(index) or 0) for index in (4, 5, 6))
     if 1 <= year <= 31:
         # V8's legacy reading takes a leading number of 1-31 as something other than the year (Node: "0001-01-28 00:00:00" is a Saturday, not the
         # Sunday 28 January 2001 is); the rule is not modelled, so it is declined
@@ -1070,10 +1087,14 @@ def _calcdate(arguments: List[JsValue], page: "BrowserPage") -> JsValue:
         return "NaN"
     offset_seconds = to_number(offset) * seconds_per_unit
     iso = "%s-%s-%s%s" % (year, month, day, clock_part)
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", iso):
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", iso):
+        pieces_of_clock = [int(number) for number in re.split(r"[-T:Z]", iso) if number != ""]
+        original_seconds = _javascript_date_seconds(*pieces_of_clock)
+    elif re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", iso):
+        # digits that are not ASCII ('２０２４'): Date reads none of them, so it is an Invalid Date (REDCap's page: NaN-NaN-NaN, redcap_browser_vectors.json)
+        original_seconds = None
+    else:
         raise Unknown("date text format")
-    pieces_of_clock = [int(number) for number in re.split(r"[-T:Z]", iso) if number != ""]
-    original_seconds = _javascript_date_seconds(*pieces_of_clock)
     shifted = _js_math_round(offset_seconds * 1000)
     # JavaScript Date arithmetic in milliseconds since 1970 (proleptic Gregorian, any year); beyond +-8.64e15 ms the Date is invalid.
     total_milliseconds = None

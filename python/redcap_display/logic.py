@@ -1097,7 +1097,8 @@ def _round_directed(args: List[PhpValue], rounder: Callable[[float], int]) -> Ph
     scaled = _divide(float(php_to_number(number)), factor)
     if not math.isfinite(scaled):
         return scaled
-    return float(rounder(scaled)) * factor
+    # PHP's ceil/floor keep the sign of a zero: REDCap stores -0 for roundup(-0.0001,2) (redcap_vectors.json)
+    return math.copysign(float(rounder(scaled)), scaled) * factor
 
 
 def _call_roundup(args, today, codes, now):
@@ -1347,14 +1348,60 @@ def _call_powrc(args, today, codes, now):
     return _power_php(php_to_number(args[0]), php_to_number(args[1]))
 
 
+_STRTOTIME_CLOCK = r"(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?"
+#: The date texts of PHP's ``strtotime`` that ``dayoftheweek`` reads (init_functions.php 6153-6167), as checked against REDCap (``dayoftheweek`` probes
+#: of ``redcap_vectors.json``): ISO ``Y-m-d`` (one or two digit month and day), ``Y/m/d``, American ``m/d/Y``, ``Ymd``; each with an optional clock time.
+_STRTOTIME_DATES = (
+    (re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})" + _STRTOTIME_CLOCK), (1, 2, 3)),
+    (re.compile(r"(\d{4})/(\d{1,2})/(\d{1,2})" + _STRTOTIME_CLOCK), (1, 2, 3)),
+    (re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})" + _STRTOTIME_CLOCK), (3, 1, 2)),
+    (re.compile(r"(\d{4})(\d{2})(\d{2})" + _STRTOTIME_CLOCK), (1, 2, 3)),
+)
+_STRTOTIME_ISO_WEEK = re.compile(r"(\d{4})-?W(\d{2})-?([1-7])")
+_STRTOTIME_DAYS_FROM_TODAY = {"today": 0, "midnight": 0, "noon": 0, "tomorrow": 1, "yesterday": -1}
+#: Words ``strtotime`` reads as a moment (relative times, weekdays, months, zones): a text that holds one is not modelled, so it is declined.
+_STRTOTIME_WORDS = re.compile(r"(?i)\b(?:next|last|previous|this|ago|first|second|third|week|weeks|fortnight|month|months|year|years|day|days|hour|hours|min|mins|minute|minutes"
+                              r"|sec|secs|second|seconds|now|mon|tue|wed|thu|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekday|weekdays"
+                              r"|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december"
+                              r"|utc|gmt|z|est|edt|cst|cdt|mst|mdt|pst|pdt|bst|cet|cest|eet|eest|[a-z])\b")
+
+
+def _strtotime_weekday(text: str, today: Today) -> Union[int, float]:
+    """``date('N', strtotime($text))``: 1 (Monday) to 7, NaN where ``strtotime`` is false. Only the date texts listed above are read (a day or month
+    past its end rolls over as in PHP: ``2024-02-30`` is 1 March, a Friday); a text holding anything else ``strtotime`` may read (a zone, a
+    relative time, a month name) is declined, since its weekday can depend on the server's time zone or on parts not modelled."""
+    text = text.strip(_PHP_SPACE)
+    lowered = text.lower()
+    if lowered in _STRTOTIME_DAYS_FROM_TODAY:   # 'tomorrow' is a Friday on REDCap's 2024-02-29 (Thursday)
+        year, month, day = (int(part) for part in today().split("-"))
+        return (_days_from_civil(year, month, day) + _STRTOTIME_DAYS_FROM_TODAY[lowered] + 3) % 7 + 1
+    week = _STRTOTIME_ISO_WEEK.fullmatch(text)
+    if week:
+        try:
+            return datetime.date.fromisocalendar(int(week.group(1)), int(week.group(2)), int(week.group(3))).isoweekday()
+        except ValueError:
+            raise Undecided("dayoftheweek of an ISO week past the year") from None
+    for pattern, order in _STRTOTIME_DATES:
+        found = pattern.fullmatch(text)
+        if not found:
+            continue
+        year, month, day = (int(found.group(index)) for index in order)
+        hour, minute, second = (int(found.group(index) or 0) for index in (4, 5, 6))
+        if not (month <= 12 and day <= 31 and hour <= 23 and minute <= 59 and second <= 59):
+            return math.nan   # '2024-13-01' is false in strtotime
+        if month == 0 or day == 0:
+            raise Undecided("dayoftheweek of a month or day 0")
+        return (_days_from_civil(year, month, day) + 3) % 7 + 1
+    if re.search(r"\d", text) or _STRTOTIME_WORDS.search(text):
+        raise Undecided("dayoftheweek date text")
+    return math.nan   # words strtotime does not read ('abc')
+
+
 def _call_dayoftheweek(args, today, codes, now):
     text = _text_at(args, 0)
-    if text.lower() in ("today", "now"):
+    if text.lower() in ("today", "now"):   # NOW is on TODAY's date: the weekday needs no clock time
         text = today()
-    try:
-        return datetime.date.fromisoformat(text[:10]).isoweekday()
-    except ValueError:
-        return math.nan
+    return _strtotime_weekday(text, today)
 
 
 def _call_calctext(args, today, codes, now):
@@ -1475,8 +1522,11 @@ def _power_result(base: float, exponent: float) -> float:
     negative base with a fractional exponent."""
     try:
         result = base ** exponent
-    except (OverflowError, ZeroDivisionError):
+    except ZeroDivisionError:
         return math.inf
+    except OverflowError:
+        # a negative base to an odd power overflows to -INF: REDCap answers -INF for (-10)^(309) (redcap_vectors.json)
+        return -math.inf if base < 0 and exponent == int(exponent) and int(exponent) % 2 == 1 else math.inf
     return math.nan if isinstance(result, complex) else result
 
 
@@ -1764,6 +1814,10 @@ def evaluate_calculation(text: str, lookup: LogicLookup) -> Tuple[Optional[str],
     value = outcome.value
     if value is None:
         return None, outcome.unsupported
+    if any(isinstance(node, _Call) and node.name == "calcdate" for node in _walk(expression)):
+        # an equation with calcdate( keeps anything but a NaN float (LogicParser.php 343-345): REDCap stores 2024-01-02 for the calc
+        # calcdate('2024-01-01', 1, 'd'), and 1 for calcdate(...) = '2024-01-02' (redcap_vectors.json)
+        return ("" if _is_nan(value) else php_to_text(value)), outcome.unsupported
     if isinstance(value, bool) or _is_nan(value) or not php_is_numeric(value):
         return "", outcome.unsupported
     return php_to_text(value), outcome.unsupported   # a numeric text is stored as it is (``is_numeric($parseVar) ? $parseVar : ''``, LogicParser.php 349)

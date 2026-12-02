@@ -28,7 +28,8 @@ class ServerChecks:
     minimum_form_display_logic = 102   # 95% of the 108 form display logic rows
     #: How many calculated results REDCap left without a value, by reason (each row of the replay names one; ``redcap_replay.no_value_reason``). A count may fall,
     #: when a reason is understood or the oracle sees more; it must not grow.
-    maximum_without_value = {REFUSED_LOGIC: 906, NO_DATA_IN_EVENT: 3217, NO_BLANK_INSTANCE: 0}
+    #: (NO_DATA_IN_EVENT went from 3217 to 3442 with the fourth round of probes: their calculated fields in the events records r2..r6 hold no data in.)
+    maximum_without_value = {REFUSED_LOGIC: 906, NO_DATA_IN_EVENT: 3442, NO_BLANK_INSTANCE: 0}
 
     @classmethod
     def setUpClass(cls):
@@ -46,7 +47,9 @@ class ServerChecks:
         # the environment smart variables ([user-name], [project-id] ...) are supplied by the replay, as a caller must
         # Deliberate declines, by probe id and logic: d8 (calcdate([dymd], 1000000000, 'd')) asks for 1,000,000,000 days; REDCap's PHP answers 14699-08-09 through the overflow of
         # its relative-time parser, which the engine does not imitate, so it says unknown rather than guess.
-        deliberate = {("d8", "[dymd], 1000000000, 'd'")}
+        # e809/c809 (dayoftheweek('2024-01-01x')): strtotime reads the 'x' as a military time zone (UTC-11), so the weekday depends on the server's own zone
+        # (REDCap's 1 is for a server at UTC); the engine does not know that zone, so it says unknown.
+        deliberate = {("d8", "[dymd], 1000000000, 'd'"), ("e809", "dayoftheweek('2024-01-01x')"), ("c809", "dayoftheweek('2024-01-01x')")}
         # A server @CALCTEXT whose REDCap value is invalid UTF-8 (a multibyte character cut by left()/mid()/right(): ``value_hex`` in the vector) is declined on
         # purpose (unsupported "invalid-utf8"); the replay counts those as "declined: invalid UTF-8", not unknown, and only when the logic module gives that reason.
         undecided = [(row["probe"], row["logic"]) for row in self.rows if row["verdict"] == "unknown"]
