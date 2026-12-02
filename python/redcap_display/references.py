@@ -16,7 +16,7 @@ JavaScript's regular expressions and ``String.prototype.trim`` differ from Pytho
 """
 
 import re
-from typing import List, NamedTuple, Optional
+from typing import NamedTuple
 
 #: ECMAScript WhiteSpace + LineTerminator, the characters ``/\s/`` matches and ``String.prototype.trim`` strips.
 JS_WHITESPACE = "\t\n\v\f\r                  　﻿"
@@ -57,7 +57,7 @@ class EmbedToken(NamedTuple):
     mod: str
 
 
-def extract_refs(text: Optional[str]) -> List[RefToken]:
+def extract_refs(text: str | None) -> list[RefToken]:
     """Every ``[variable]`` reference in a logic / piping / action-tag string, in order.
 
     Smart variables (``[event-name]``) are skipped because REDCap variable names never contain a hyphen. A token that is
@@ -65,7 +65,7 @@ def extract_refs(text: Optional[str]) -> List[RefToken]:
     variable names cannot start with a digit. Any other token that is not a name with an optional ``(code)`` and ``:modifier``
     is dropped.
     """
-    found: List[RefToken] = []
+    found: list[RefToken] = []
     if not text:
         return found
     matches = list(_TOKEN.finditer(text))
@@ -83,13 +83,13 @@ def extract_refs(text: Optional[str]) -> List[RefToken]:
     return found
 
 
-def extract_embeds(text: Optional[str]) -> List[EmbedToken]:
+def extract_embeds(text: str | None) -> list[EmbedToken]:
     """Field embeddings (``{name}``, ``{name:mod}``) in a label, note or section header, in order (not deduplicated)."""
     if not text:
         return []
     return [EmbedToken(match.group(1), match.group(2) or "") for match in _EMBED.finditer(text)]
 
 
-def extract_smart(text: Optional[str]) -> List[str]:
+def extract_smart(text: str | None) -> list[str]:
     """Smart variables (``[event-name]``, ``[current-instance]`` ...): lower-case hyphenated tokens, in order (not deduplicated)."""
     return [match.group(1) for match in _SMART.finditer(text or "")]

@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import Any
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from .graph import UNKNOWN_FORM, DependencyModel, Edge, build_model
 from .odm import parse_odm
@@ -42,8 +43,8 @@ _GROUP_PREFIX = "@form:"
 _INSTANCE_SEPARATOR = "@@"
 _INSTANCE_EVENT_SEPARATOR = "@"
 
-Pair = Tuple[str, str]
-JSON = Dict[str, Any]
+Pair = tuple[str, str]
+JSON = dict[str, Any]
 
 
 # ---------- ids (src/lib/selection.ts) ----------
@@ -62,7 +63,7 @@ def instance_field_id_for(variable: str, instance_id: str) -> str:
     return variable + _INSTANCE_SEPARATOR + instance_id
 
 
-def group_form_id_of(node_id: str) -> Optional[str]:
+def group_form_id_of(node_id: str) -> str | None:
     """The form id when ``node_id`` is a form box id, else None."""
     return node_id[len(_GROUP_PREFIX):] if node_id.startswith(_GROUP_PREFIX) else None
 
@@ -76,29 +77,29 @@ class ViewOptions:
     (an empty ``eventSet`` shows no event, an empty ``forms`` selects nothing in particular).
     """
 
-    def __init__(self, data: Optional[Mapping[str, Any]] = None) -> None:
+    def __init__(self, data: Mapping[str, Any] | None = None) -> None:
         data = data or {}
 
-        def optional_set(key: str) -> Optional[Set[str]]:
+        def optional_set(key: str) -> set[str] | None:
             value = data.get(key)
             return None if value is None else set(value)
 
         self.level: str = data.get("level", "field")
         self.event_set = optional_set("eventSet")
-        self.types: Set[str] = set(data["types"]) if data.get("types") is not None else set(ALL_TYPES)
+        self.types: set[str] = set(data["types"]) if data.get("types") is not None else set(ALL_TYPES)
         self.forms = optional_set("forms")
         self.cross_only: bool = bool(data.get("crossOnly", False))
         self.inst_only: bool = bool(data.get("instOnly", False))
         self.instances: bool = bool(data.get("instances", False))
         self.expanded = optional_set("expanded")
         # kept in the order given: the event view walks it in that order, as TypeScript walks its Set
-        self.expanded_events: Optional[Dict[str, None]] = dict.fromkeys(data["expandedEvents"]) if data.get("expandedEvents") is not None else None
+        self.expanded_events: dict[str, None] | None = dict.fromkeys(data["expandedEvents"]) if data.get("expandedEvents") is not None else None
         explore = data.get("explore")
-        self.explore_level: Optional[str] = explore["level"] if explore else None
+        self.explore_level: str | None = explore["level"] if explore else None
         self.explore_inst: bool = bool(explore.get("inst", False)) if explore else False
-        self.explore_set: Optional[Set[str]] = set(explore.get("set") or []) if explore else None
+        self.explore_set: set[str] | None = set(explore.get("set") or []) if explore else None
         pair = data.get("pair")
-        self.pair: Optional[Pair] = (pair["from"], pair["to"]) if pair else None
+        self.pair: Pair | None = (pair["from"], pair["to"]) if pair else None
         self.focus: str = data.get("focus") or ""
         self.focus_dir: str = data.get("focusDir", "both")
         self.focus_depth: int = int(data.get("focusDepth", MAX_FOCUS_DEPTH))
@@ -116,14 +117,14 @@ class _Index:
     """Lookups over a model's edges that the queries share. Built once per model and kept on it."""
 
     def __init__(self, model: DependencyModel) -> None:
-        self.edge_ids: Dict[int, int] = {id(edge): position for position, edge in enumerate(model.edges)}
-        self.edges_from: Dict[str, List[Edge]] = {}
-        self.edges_to: Dict[str, List[Edge]] = {}
+        self.edge_ids: dict[int, int] = {id(edge): position for position, edge in enumerate(model.edges)}
+        self.edges_from: dict[str, list[Edge]] = {}
+        self.edges_to: dict[str, list[Edge]] = {}
         for edge in model.edges:
             self.edges_from.setdefault(edge.from_, []).append(edge)
             self.edges_to.setdefault(edge.to, []).append(edge)
-        self.derivation_inputs: Dict[str, List[str]] = {}
-        self.search_text: Dict[int, str] = {}
+        self.derivation_inputs: dict[str, list[str]] = {}
+        self.search_text: dict[int, str] = {}
 
 
 def _index(model: DependencyModel) -> _Index:
@@ -150,7 +151,7 @@ def table_row(model: DependencyModel, edge: Edge, form_of: Callable[[str], str])
             "missing": bool(edge.missing), "fromForm": form_of(edge.from_), "toForm": form_of(edge.to)}
 
 
-def _events(model: DependencyModel) -> List[Dict[str, Any]]:
+def _events(model: DependencyModel) -> list[dict[str, Any]]:
     return list(model.parsed.get("events") or [])
 
 
@@ -160,7 +161,7 @@ def _form_of(model: DependencyModel) -> Callable[[str], str]:
     return form_of
 
 
-def _unique(values: Iterable[str]) -> List[str]:
+def _unique(values: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(values))
 
 
@@ -202,16 +203,16 @@ class _Acc:
     def __init__(self, from_: str, to: str) -> None:
         self.from_ = from_
         self.to = to
-        self.types: List[str] = []
+        self.types: list[str] = []
         self.count = 0
-        self.by_type: Dict[str, int] = {}
-        self.deps: Dict[str, None] = {}
-        self.type_deps: Dict[str, Dict[str, None]] = {}
-        self.field_level: Optional[bool] = None
-        self.cross: Optional[bool] = None
-        self.mismatch: Optional[bool] = None
-        self.relative: Optional[bool] = None
-        self.cross_arm: Optional[bool] = None
+        self.by_type: dict[str, int] = {}
+        self.deps: dict[str, None] = {}
+        self.type_deps: dict[str, dict[str, None]] = {}
+        self.field_level: bool | None = None
+        self.cross: bool | None = None
+        self.mismatch: bool | None = None
+        self.relative: bool | None = None
+        self.cross_arm: bool | None = None
 
     def add_dependency(self, type_: str, dependent: str) -> None:
         """Record one underlying dependency (``dependent`` = the dependent field) on this edge."""
@@ -235,20 +236,20 @@ class _Acc:
         return out
 
 
-def _finished(accumulators: Iterable[_Acc]) -> List[_Acc]:
+def _finished(accumulators: Iterable[_Acc]) -> list[_Acc]:
     result = list(accumulators)
     for accumulator in result:
         accumulator.finish()
     return result
 
 
-def _edges_json(accumulators: Iterable[_Acc]) -> List[JSON]:
+def _edges_json(accumulators: Iterable[_Acc]) -> list[JSON]:
     return [accumulator.to_dict() for accumulator in accumulators]
 
 
 # ---------- focus ----------
 
-def focus_kind(model: DependencyModel, focus: str) -> Optional[str]:
+def focus_kind(model: DependencyModel, focus: str) -> str | None:
     """What a focus names: a field, a form, or an event. A field wins over a form, and a form over an event."""
     if not focus:
         return None
@@ -261,23 +262,23 @@ def focus_kind(model: DependencyModel, focus: str) -> Optional[str]:
     return None
 
 
-def focus_starts(model: DependencyModel, edges: Sequence[Edge], focus: str) -> List[str]:
+def focus_starts(model: DependencyModel, edges: Sequence[Edge], focus: str) -> list[str]:
     """The fields a focus starts from: the field itself, or, for a form or event, those of its fields (and its display-logic node) that take part in an edge."""
     kind = focus_kind(model, focus)
     if kind is None:
         return []
     if kind == "field":
         return [focus]
-    if kind == "form":
+    if kind == "form":  # noqa: SIM108
         form_ids = [focus]
     else:
         form_ids = next((list(event.get("forms") or []) for event in _events(model) if event["id"] == focus), [])
-    linked: Set[str] = set()
+    linked: set[str] = set()
     for edge in edges:
         linked.add(edge.from_)
         linked.add(edge.to)
     # a form's display logic hangs off its own 'form:<id>' node, which is not among its fields
-    fields: List[str] = []
+    fields: list[str] = []
     for form_id in form_ids:
         form = model.forms_by_id.get(form_id)
         fields.extend(list(form.get("fields") or []) if form else [])
@@ -285,29 +286,29 @@ def focus_starts(model: DependencyModel, edges: Sequence[Edge], focus: str) -> L
     return [variable for variable in _unique(fields) if variable in linked]
 
 
-def _pair_of(edge: Union[Edge, Pair]) -> Pair:
+def _pair_of(edge: Edge | Pair) -> Pair:
     return edge if isinstance(edge, tuple) else (edge.from_, edge.to)
 
 
-def focus_reach(edges: Iterable[Union[Edge, Pair]], start: Union[str, Sequence[str]], direction: str, depth: int) -> Set[str]:
+def focus_reach(edges: Iterable[Edge | Pair], start: str | Sequence[str], direction: str, depth: int) -> set[str]:
     """Fields reachable from ``start`` along ``edges`` (``Edge`` or ``(from, to)``) within ``depth`` hops, upstream and/or downstream, including ``start``.
 
     The upward and downward walks share one reached set, as in TypeScript: a node found by the first walk is not walked through by the second.
     """
     starts = [start] if isinstance(start, str) else list(start)
-    upstream: Dict[str, List[str]] = {}
-    downstream: Dict[str, List[str]] = {}
+    upstream: dict[str, list[str]] = {}
+    downstream: dict[str, list[str]] = {}
     for edge in edges:
         source, target = _pair_of(edge)
         upstream.setdefault(target, []).append(source)
         downstream.setdefault(source, []).append(target)
-    reached: Dict[str, None] = dict.fromkeys(starts)
+    reached: dict[str, None] = dict.fromkeys(starts)
 
-    def walk(adjacent: Mapping[str, List[str]]) -> None:
+    def walk(adjacent: Mapping[str, list[str]]) -> None:
         frontier = starts
         hop = 0
         while hop < depth and frontier:
-            following: List[str] = []
+            following: list[str] = []
             for near in frontier:
                 for far in adjacent.get(near, ()):
                     if far not in reached:
@@ -325,7 +326,7 @@ def focus_reach(edges: Iterable[Union[Edge, Pair]], start: Union[str, Sequence[s
 
 # ---------- edges a filter lets through ----------
 
-def _base_edges(model: DependencyModel, o: ViewOptions) -> List[Edge]:
+def _base_edges(model: DependencyModel, o: ViewOptions) -> list[Edge]:
     """Model edges that pass the type / missing / cross-event / instance-logic filters."""
     edges = [edge for edge in model.edges
              if edge.type in o.types and (o.show_missing or not edge.missing) and (edge.type != "logicsrc" or o.level == "field")]
@@ -381,7 +382,7 @@ def build_view(model: DependencyModel, o: ViewOptions) -> JSON:
         edges = [edge for edge in edges if keep(edge)]
 
     # focus: at field level the chain's fields are the nodes; at form level only the links between the chain's fields are kept
-    focus_set: Optional[Set[str]] = None
+    focus_set: set[str] | None = None
     focus_hidden = 0
     starts = [] if ex is not None else focus_starts(model, edges, o.focus)
     if ex is None and focus_kind(model, o.focus) is not None:  # a form or event with no links has an empty chain: nothing is shown
@@ -401,7 +402,7 @@ def build_view(model: DependencyModel, o: ViewOptions) -> JSON:
     if o.level == "form":
         return with_focus_hidden(_form_view(model, edges, o))
 
-    merged: Dict[Pair, _Acc] = {}
+    merged: dict[Pair, _Acc] = {}
     for edge in edges:
         key = (edge.from_, edge.to)
         accumulator = merged.get(key)
@@ -412,7 +413,7 @@ def build_view(model: DependencyModel, o: ViewOptions) -> JSON:
         if edge.type not in accumulator.types:
             accumulator.types.append(edge.type)
     view_edges = list(merged.values())
-    used: Dict[str, None] = {}
+    used: dict[str, None] = {}
     for accumulator in view_edges:
         used[accumulator.from_] = None
         used[accumulator.to] = None
@@ -427,12 +428,12 @@ def build_view(model: DependencyModel, o: ViewOptions) -> JSON:
                  if variable in used or (pair is None and len(_smart_tokens_for(model, variable, o.types)) > 0)]
     named = set(names)
     for variable in used:
-        if ((o.show_missing and variable in model.ghosts) or variable in model.form_nodes or variable in model.logic_nodes
+        if ((o.show_missing and variable in model.ghosts) or variable in model.form_nodes or variable in model.logic_nodes  # noqa: SIM102
                 or model.by_var.get(variable, {}).get("synthetic")):
             if variable not in named:
                 names.append(variable)
                 named.add(variable)
-    nodes: List[JSON] = []
+    nodes: list[JSON] = []
     for variable in names:
         info = model.node_info(variable)
         if is_form_node(info):
@@ -453,13 +454,13 @@ def build_view(model: DependencyModel, o: ViewOptions) -> JSON:
         if smart:
             node["smart"] = smart
         nodes.append(node)
-    groups: List[JSON] = []
+    groups: list[JSON] = []
     events = _events(model)
     if o.group and o.group_by in ("event", "arm") and events:
         # a field sits in the first (selected) event / arm whose schedule includes its form
         shown = [event for event in events if o.event_set is None or event["id"] in o.event_set]
 
-        def group_key(form: str) -> Optional[Tuple[str, str]]:
+        def group_key(form: str) -> tuple[str, str] | None:
             event = next((candidate for candidate in shown if form in candidate["forms"]), None)
             if event is None:
                 return None
@@ -467,7 +468,7 @@ def build_view(model: DependencyModel, o: ViewOptions) -> JSON:
                 return "arm:" + event["arm"], "Arm " + event["arm"] + (": " + event["armName"] if event.get("armName") else "")
             return "event:" + event["id"], event["label"]
 
-        by_key: Dict[str, JSON] = {}
+        by_key: dict[str, JSON] = {}
         for node in nodes:
             key_id, key_label = group_key(node["form"]) or ("event:(none)", "(not in an event)")
             if key_id not in by_key:
@@ -475,7 +476,7 @@ def build_view(model: DependencyModel, o: ViewOptions) -> JSON:
             by_key[key_id]["nodes"].append(node["id"])
         groups.extend(by_key.values())
     elif o.group:
-        by_form: Dict[str, List[str]] = {}
+        by_form: dict[str, list[str]] = {}
         for node in nodes:
             by_form.setdefault(node["form"], []).append(node["id"])
         for form, ids in by_form.items():
@@ -487,9 +488,9 @@ def build_view(model: DependencyModel, o: ViewOptions) -> JSON:
     return view
 
 
-def _smart_tokens_for(model: DependencyModel, field: str, types: Set[str]) -> List[str]:
+def _smart_tokens_for(model: DependencyModel, field: str, types: set[str]) -> list[str]:
     """The context smart variables a field's logic uses, restricted to the enabled dependency types (first-seen order, no duplicates)."""
-    found: List[str] = []
+    found: list[str] = []
     for dependency in model.smart_deps.get(field, []):
         if dependency["type"] in types:
             for name in dependency["smart"]:
@@ -498,7 +499,7 @@ def _smart_tokens_for(model: DependencyModel, field: str, types: Set[str]) -> Li
     return found
 
 
-def _with_smart(sub: str, smart: List[str]) -> str:
+def _with_smart(sub: str, smart: list[str]) -> str:
     """Node detail text with the smart variables appended, e.g. ``Label · [event-name]``."""
     if not smart:
         return sub
@@ -506,10 +507,10 @@ def _with_smart(sub: str, smart: List[str]) -> str:
     return sub + " · " + tokens if sub else tokens
 
 
-def _undefined_fields_node(names: List[str], with_event: bool) -> JSON:
+def _undefined_fields_node(names: list[str], with_event: bool) -> JSON:
     extra = ["[" + name + "]" for name in names[:6]]
     if len(names) > 6:
-        extra.append("+%d more" % (len(names) - 6))
+        extra.append(f"+{len(names) - 6} more")
     node: JSON = {"id": UNKNOWN_FORM, "label": "Undefined fields", "sub": "", "extra": extra, "form": UNKNOWN_FORM}
     if with_event:
         node["event"] = None
@@ -517,7 +518,7 @@ def _undefined_fields_node(names: List[str], with_event: bool) -> JSON:
     return node
 
 
-def _field_node(model: DependencyModel, variable: str, form: str, event: Optional[str], field_id: Optional[str], focus: str,
+def _field_node(model: DependencyModel, variable: str, form: str, event: str | None, field_id: str | None, focus: str,
                 with_event: bool, with_focus: bool = True) -> JSON:
     """A field drawn inside an expanded form or instance: a display-logic node reads ``Form: <label>``."""
     info = model.node_info(variable)
@@ -542,17 +543,17 @@ def _field_node(model: DependencyModel, variable: str, form: str, event: Optiona
 
 # ---------- the event level ----------
 
-def _event_focus_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_of: Callable[[str], str]) -> JSON:
+def _event_focus_view(model: DependencyModel, edges: list[Edge], o: ViewOptions, form_of: Callable[[str], str]) -> JSON:
     """Event-level view focused on one event: the chain is walked over event-to-event links (up = the events this one reads from, down = those that read from it)."""
     events = [event for event in _events(model) if o.event_set is None or event["id"] in o.event_set]
 
-    def links_of(edge: Edge) -> List[Pair]:
+    def links_of(edge: Edge) -> list[Pair]:
         if not edge.events:
             return []
         host_ids = [event["id"] for event in events if form_of(edge.to) in event["forms"]]
         return [(source, host) for source in edge.events for host in host_ids if host != source]
 
-    links: List[Pair] = []
+    links: list[Pair] = []
     for edge in edges:
         links.extend(links_of(edge))
     reach = focus_reach(links, o.focus, o.focus_dir, o.focus_depth)
@@ -578,7 +579,7 @@ class _Inst:
 
     __slots__ = ("id", "ev")
 
-    def __init__(self, id_: str, ev: Optional[Dict[str, Any]]) -> None:
+    def __init__(self, id_: str, ev: dict[str, Any] | None) -> None:
         self.id = id_
         self.ev = ev
 
@@ -601,7 +602,7 @@ class _InstanceContext:
     def __init__(self, model: DependencyModel, o: ViewOptions, form_of: Callable[[str], str]) -> None:
         self.form_of = form_of
         self.events = [event for event in _events(model) if o.event_set is None or event["id"] in o.event_set]
-        self.hosts_of: Dict[str, List[Dict[str, Any]]] = {}  # form -> shown events collecting it
+        self.hosts_of: dict[str, list[dict[str, Any]]] = {}  # form -> shown events collecting it
         for event in self.events:
             for form in event["forms"]:
                 hosts = self.hosts_of.setdefault(form, [])
@@ -611,12 +612,12 @@ class _InstanceContext:
     def id_of(self, form: str, event: Mapping[str, Any]) -> str:
         return instance_id_for(form, event["id"]) if len(self.hosts_of.get(form, [])) >= 2 else form
 
-    def instances(self, form: str) -> List[_Inst]:
+    def instances(self, form: str) -> list[_Inst]:
         return [_Inst(self.id_of(form, event), event) for event in self.hosts_of.get(form, [])]
 
-    def pairs(self, edge: Edge) -> List[_InstPair]:
+    def pairs(self, edge: Edge) -> list[_InstPair]:
         form_a, form_b = self.form_of(edge.from_), self.form_of(edge.to)
-        result: List[_InstPair] = []
+        result: list[_InstPair] = []
         qualified = bool(edge.events)
         targets = self.instances(form_b)
         sources_all = self.instances(form_a)
@@ -627,10 +628,10 @@ class _InstanceContext:
             targets = kept
         if qualified:
             # only the named event's instance of the source form; a hidden event or one not collecting the form draws nothing
-            sources: List[_Inst] = []
+            sources: list[_Inst] = []
             for event_id in edge.events or []:
                 sources.extend(i for i in sources_all if i.ev is not None and i.ev["id"] == event_id)
-            first: Dict[str, _Inst] = {}
+            first: dict[str, _Inst] = {}
             for source in sources:
                 first.setdefault(source.id, source)
             sources = list(first.values())
@@ -653,8 +654,8 @@ class _InstanceContext:
         return result
 
 
-def _event_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_of: Callable[[str], str],
-                keep_link: Optional[Callable[[str, str], bool]] = None) -> JSON:
+def _event_view(model: DependencyModel, edges: list[Edge], o: ViewOptions, form_of: Callable[[str], str],
+                keep_link: Callable[[str, str], bool] | None = None) -> JSON:
     """Event-level view: only explicit cross-event references (``[event][var]``) produce edges.
 
     Edge = source event (the prefix) -> every event that collects the form of the field holding the logic. References without a prefix
@@ -666,17 +667,17 @@ def _event_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_
     def shown(event: Mapping[str, Any]) -> bool:
         return o.event_set is None or event["id"] in o.event_set
 
-    def hosts(form: str) -> List[Dict[str, Any]]:
+    def hosts(form: str) -> list[dict[str, Any]]:
         return context.hosts_of.get(form, [])
 
     expanded_events = o.expanded_events if o.expanded_events else None
     expanded_forms = o.expanded if o.expanded else None
-    merged: Dict[Pair, _Acc] = {}
-    used_events: Dict[str, None] = {}
-    used_forms: Dict[str, Dict[str, None]] = {}  # expanded event id -> form node ids an edge ends on
-    used_fields: Dict[str, Dict[str, None]] = {}  # expanded form node id -> variables an edge ends on
+    merged: dict[Pair, _Acc] = {}
+    used_events: dict[str, None] = {}
+    used_forms: dict[str, dict[str, None]] = {}  # expanded event id -> form node ids an edge ends on
+    used_fields: dict[str, dict[str, None]] = {}  # expanded form node id -> variables an edge ends on
 
-    def endpoint(event: Mapping[str, Any], form: str, variable: str) -> Optional[Tuple[str, bool]]:
+    def endpoint(event: Mapping[str, Any], form: str, variable: str) -> tuple[str, bool] | None:
         """Where an edge touches ``event``: the event node, or, when it is expanded, its form node or that form's field."""
         if not expanded_events or event["id"] not in expanded_events:
             return event["id"], False
@@ -737,11 +738,11 @@ def _event_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_
                 used_events[event["id"]] = None
                 draw(edge, event, event)
     view_edges = _finished(merged.values())
-    event_nodes: List[JSON] = [
+    event_nodes: list[JSON] = [
         {
             "id": event["id"],
             "label": event["label"] + (" (arm " + event["arm"] + ")" if event.get("arm") else ""),
-            "sub": "%d forms" % len(event["forms"]) + (" · repeating" if event.get("repeating") else ""),
+            "sub": f"{len(event['forms'])} forms" + (" · repeating" if event.get("repeating") else ""),
             "form": event["id"],
             "kind": "form",
         }
@@ -750,9 +751,9 @@ def _event_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_
     if not expanded_events or not any(node["id"] in expanded_events for node in event_nodes):
         return {"level": "event", "nodes": event_nodes, "edges": _edges_json(view_edges), "groups": []}
 
-    nodes: List[JSON] = []
-    groups: List[JSON] = []
-    expanded_nodes: List[JSON] = []
+    nodes: list[JSON] = []
+    groups: list[JSON] = []
+    expanded_nodes: list[JSON] = []
     for event_node in event_nodes:
         event = next((candidate for candidate in events if candidate["id"] == event_node["id"]), None)
         if event is None or event["id"] not in expanded_events:
@@ -764,14 +765,14 @@ def _event_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_
         if not form_ids:
             nodes.append(event_node)
             continue
-        group_form_ids: List[str] = []
-        field_clusters: List[JSON] = []
+        group_form_ids: list[str] = []
+        field_clusters: list[JSON] = []
         for form_id in form_ids:
             form = model.forms_by_id[form_id]
             node_id = context.id_of(form_id, event)
             form_node: JSON = {
                 "id": node_id, "label": form["label"] + (" ↻" if is_repeating_instance(model.parsed, form, event["id"]) else ""),
-                "sub": "%d fields" % len(form["fields"]), "form": form_id, "event": event["id"], "kind": "form",
+                "sub": f"{len(form['fields'])} fields", "form": form_id, "event": event["id"], "kind": "form",
             }
             linked = used_fields.get(node_id, {})
             # a form shown here may have no cross-event link at all; zooming into it then lists every field rather than nothing
@@ -784,7 +785,7 @@ def _event_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_
                 nodes.append(form_node)
                 group_form_ids.append(node_id)
                 continue
-            field_ids: List[str] = []
+            field_ids: list[str] = []
             for variable in variables:
                 field_id = instance_field_id_for(variable, node_id)
                 nodes.append(_field_node(model, variable, form_id, event["id"], field_id, o.focus, True))
@@ -801,18 +802,18 @@ def _event_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_
 
 # ---------- the form level ----------
 
-def _instances_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_of: Callable[[str], str], ex: Optional[Set[str]]) -> JSON:
+def _instances_view(model: DependencyModel, edges: list[Edge], o: ViewOptions, form_of: Callable[[str], str], ex: set[str] | None) -> JSON:
     """Form-level "Instances" view: a form collected in several shown events becomes one node per (form, event).
 
     ``ex`` (explore set of instance ids) restricts the nodes; ``o.expanded`` instances open into their linked fields.
     """
     context = _InstanceContext(model, o, form_of)
     expanded = o.expanded if o.expanded else None
-    merged: Dict[Pair, _Acc] = {}
-    instance_merged: Dict[Pair, _Acc] = {}
-    used_fields: Dict[str, Dict[str, None]] = {}  # expanded instance id -> variables
+    merged: dict[Pair, _Acc] = {}
+    instance_merged: dict[Pair, _Acc] = {}
+    used_fields: dict[str, dict[str, None]] = {}  # expanded instance id -> variables
 
-    def link(accumulators: Dict[Pair, _Acc], edge: Edge, a: str, b: str, source: _Inst, target: _Inst, pair: _InstPair, field_level: bool) -> None:
+    def link(accumulators: dict[Pair, _Acc], edge: Edge, a: str, b: str, source: _Inst, target: _Inst, pair: _InstPair, field_level: bool) -> None:
         key = (a, b)
         if key not in accumulators:
             accumulators[key] = _Acc(a, b)
@@ -840,7 +841,7 @@ def _instances_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, f
             source, target = pair.s, pair.t
             if ex is not None and not (source.id in ex and target.id in ex):
                 continue
-            if source.id == target.id:  # inside one instance: only drawn between fields of an expanded instance
+            if source.id == target.id:  # inside one instance: only drawn between fields of an expanded instance  # noqa: SIM102
                 if not (expanded and source.id in expanded):
                     continue
             source_open = bool(expanded) and source.id in expanded
@@ -858,15 +859,15 @@ def _instances_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, f
                 link(instance_merged, edge, source.id, target.id, source, target, pair, False)
     view_edges = _finished(merged.values())
     instance_edges = _finished(instance_merged.values())
-    used: Dict[str, None] = {}
+    used: dict[str, None] = {}
     for accumulator in instance_edges:
         used[accumulator.from_] = None
         used[accumulator.to] = None
     for instance in used_fields:
         used[instance] = None
 
-    nodes: List[JSON] = []
-    event_of_node: Dict[str, Optional[Dict[str, Any]]] = {}
+    nodes: list[JSON] = []
+    event_of_node: dict[str, dict[str, Any] | None] = {}
     for form in model.parsed.get("forms") or []:
         if ex is None and o.forms and form["id"] not in o.forms:
             continue
@@ -878,7 +879,7 @@ def _instances_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, f
             if event:
                 sub = event["label"] + (" ↻" if event.get("repeating") else "") + (" (arm " + event["arm"] + ")" if o.group_by == "arm" and event.get("arm") else "")
             else:
-                sub = "%d fields" % len(form["fields"])
+                sub = f"{len(form['fields'])} fields"
             repeating = is_repeating_instance(model.parsed, form, event["id"]) if event else bool(form.get("repeating"))
             nodes.append({"id": node_id, "label": form["label"] + (" ↻" if repeating else ""), "sub": sub, "form": form["id"],
                           "event": event["id"] if event else None, "kind": "form"})
@@ -886,8 +887,8 @@ def _instances_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, f
     if UNKNOWN_FORM in used or (ex is not None and UNKNOWN_FORM in ex):
         names = _unique(edge.from_ for edge in edges if form_of(edge.from_) == UNKNOWN_FORM)
         nodes.append(_undefined_fields_node(names, True))
-    group_map: Dict[str, JSON] = {}
-    band_of: Dict[str, str] = {}
+    group_map: dict[str, JSON] = {}
+    band_of: dict[str, str] = {}
     for node in nodes:
         event = event_of_node.get(node["id"])
         if event is None:
@@ -900,26 +901,26 @@ def _instances_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, f
             group_map[key_id] = {"id": key_id, "label": key_label, "nodes": [], "noSelect": True}
         group_map[key_id]["nodes"].append(node["id"])
         band_of[node["id"]] = key_id
-    groups: List[JSON] = [] if o.group_by == "none" else list(group_map.values())
+    groups: list[JSON] = [] if o.group_by == "none" else list(group_map.values())
     out_nodes = nodes
-    expanded_nodes: List[JSON] = []
+    expanded_nodes: list[JSON] = []
     if expanded:
         out_nodes = []
-        clusters: List[JSON] = []
+        clusters: list[JSON] = []
         for node in nodes:
             linked = used_fields.get(node["id"], {})
             form = model.forms_by_id.get(node["form"])
             order = list(form["fields"]) if form else []
             order_set = set(order)
             # with "hide fields with no dependencies" off, an expanded instance lists every field, linked or not
-            if o.hide_isolated:
+            if o.hide_isolated:  # noqa: SIM108
                 variables = [v for v in order if v in linked] + [v for v in linked if v not in order_set]
             else:
                 variables = order + [v for v in linked if v not in order_set]
             if node["id"] not in expanded or not variables:
                 out_nodes.append(node)
                 continue
-            ids: List[str] = []
+            ids: list[str] = []
             for variable in variables:
                 field_id = instance_field_id_for(variable, node["id"])
                 ids.append(field_id)
@@ -941,8 +942,8 @@ def _instances_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, f
     return view
 
 
-def _form_view(model: DependencyModel, edges: List[Edge], o: ViewOptions) -> JSON:
-    merged: Dict[Pair, _Acc] = {}
+def _form_view(model: DependencyModel, edges: list[Edge], o: ViewOptions) -> JSON:
+    merged: dict[Pair, _Acc] = {}
     for edge in edges:
         a, b = model.node_info(edge.from_)["form"], model.node_info(edge.to)["form"]
         if a == b:
@@ -953,11 +954,11 @@ def _form_view(model: DependencyModel, edges: List[Edge], o: ViewOptions) -> JSO
         merged[key].add_dependency(edge.type, edge.to)
     # thickness/labels = number of distinct dependent fields on the target side
     view_edges = _finished(merged.values())
-    used: Dict[str, None] = {}
+    used: dict[str, None] = {}
     for accumulator in view_edges:
         used[accumulator.from_] = None
         used[accumulator.to] = None
-    nodes: List[JSON] = []
+    nodes: list[JSON] = []
     ex = o.explore_set if (o.explore_level == "form") else None
     for form in model.parsed.get("forms") or []:
         if ex is not None:
@@ -969,7 +970,7 @@ def _form_view(model: DependencyModel, edges: List[Edge], o: ViewOptions) -> JSO
             if o.hide_isolated_nodes and form["id"] not in used:
                 continue
         nodes.append({"id": form["id"], "label": form["label"] + (" ↻" if form_is_repeating(model.parsed, form) else ""),
-                      "sub": "%d fields" % len(form["fields"]), "form": form["id"], "kind": "form"})
+                      "sub": f"{len(form['fields'])} fields", "form": form["id"], "kind": "form"})
     if UNKNOWN_FORM in used or (ex is not None and UNKNOWN_FORM in ex):
         names = _unique(edge.from_ for edge in edges if model.node_info(edge.from_)["form"] == UNKNOWN_FORM)
         nodes.append(_undefined_fields_node(names, False))
@@ -979,7 +980,7 @@ def _form_view(model: DependencyModel, edges: List[Edge], o: ViewOptions) -> JSO
     return {"level": "form", "nodes": nodes, "edges": _edges_json(view_edges), "groups": []}
 
 
-def _mixed_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_nodes: List[JSON], expanded: Set[str]) -> JSON:
+def _mixed_view(model: DependencyModel, edges: list[Edge], o: ViewOptions, form_nodes: list[JSON], expanded: set[str]) -> JSON:
     """Form-level view where some forms are expanded in place into their linked fields (semantic zoom)."""
     visible = {node["id"] for node in form_nodes}
     form_of = _form_of(model)
@@ -987,7 +988,7 @@ def _mixed_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_
     def endpoint(variable: str) -> str:
         return variable if form_of(variable) in expanded else form_of(variable)
 
-    merged: Dict[Pair, _Acc] = {}
+    merged: dict[Pair, _Acc] = {}
     for edge in edges:
         form_a, form_b = form_of(edge.from_), form_of(edge.to)
         if form_a not in visible or form_b not in visible:
@@ -1002,12 +1003,12 @@ def _mixed_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_
             merged[key] = accumulator
         merged[key].add_dependency(edge.type, edge.to)
     view_edges = _finished(merged.values())
-    used: Dict[str, None] = {}
+    used: dict[str, None] = {}
     for accumulator in view_edges:
         used[accumulator.from_] = None
         used[accumulator.to] = None
-    nodes: List[JSON] = []
-    groups: List[JSON] = []
+    nodes: list[JSON] = []
+    groups: list[JSON] = []
     for form_node in form_nodes:
         if form_node["id"] not in expanded:
             nodes.append(form_node)
@@ -1029,14 +1030,14 @@ def _mixed_view(model: DependencyModel, edges: List[Edge], o: ViewOptions, form_
 
 # ---------- neighbours ----------
 
-def neighbors(model: DependencyModel, o: ViewOptions, node_id: str, direction: str) -> List[str]:
+def neighbors(model: DependencyModel, o: ViewOptions, node_id: str, direction: str) -> list[str]:
     """Ids reachable in one step from ``node_id`` ('up' = what it depends on, 'down' = what depends on it) at the view's level.
 
     'fup' / 'fdown' are whole-form references. ``node_id`` may be an instance id (``form@event``) or a form box id (``@form:f``), which
     are in no catalogue: for 'fup' / 'fdown' the form is read from the id itself (TypeScript throws for an unknown id).
     """
     form_of = _form_of(model)
-    found: Dict[str, None] = {}
+    found: dict[str, None] = {}
     if o.instances and o.level == "form" and direction in ("up", "down"):  # Instances: adjacent instance nodes
         context = _InstanceContext(model, o, form_of)
         for edge in _base_edges(model, o):
@@ -1077,7 +1078,7 @@ def neighbors(model: DependencyModel, o: ViewOptions, node_id: str, direction: s
     return list(found)
 
 
-def _form_id_of_node(model: DependencyModel, node_id: str) -> Optional[str]:
+def _form_id_of_node(model: DependencyModel, node_id: str) -> str | None:
     """The form a node id belongs to: a form box id, a catalogue node's form, a form id, or the form part of an instance id (``form@event``)."""
     group = group_form_id_of(node_id)
     if group is not None:
@@ -1097,12 +1098,12 @@ def _edge_passes(o: ViewOptions, edge: Edge) -> bool:
     return edge.type in o.types and (o.show_missing or not edge.missing)
 
 
-def linked_fields_of(model: DependencyModel, o: ViewOptions, form_id: str) -> List[str]:
+def linked_fields_of(model: DependencyModel, o: ViewOptions, form_id: str) -> list[str]:
     """The fields of a form that have a visible dependency in either direction (none when the form is unknown)."""
     form = model.forms_by_id.get(form_id)
     if form is None:
         return []
-    linked: Set[str] = set()
+    linked: set[str] = set()
     for edge in model.edges:
         if _edge_passes(o, edge):
             linked.add(edge.from_)
@@ -1110,14 +1111,14 @@ def linked_fields_of(model: DependencyModel, o: ViewOptions, form_id: str) -> Li
     return [variable for variable in form["fields"] if variable in linked]
 
 
-def cross_form_edges(model: DependencyModel, form_id: str) -> List[Edge]:
+def cross_form_edges(model: DependencyModel, form_id: str) -> list[Edge]:
     """Edges with exactly one end in the form (the other end is in another form or is undefined), logic-source edges excluded."""
     form_of = _form_of(model)
     return [edge for edge in model.edges
             if not edge.missing and edge.type != "logicsrc" and (form_of(edge.from_) == form_id) != (form_of(edge.to) == form_id)]
 
 
-def event_edges(model: DependencyModel, event_id: str) -> Tuple[List[Edge], List[Edge]]:
+def event_edges(model: DependencyModel, event_id: str) -> tuple[list[Edge], list[Edge]]:
     """The edges whose logic runs in the event (``readFromEvent``), and the edges into the event's forms that read from other events (``readsOtherEvents``)."""
     form_of = _form_of(model)
     read_from = [edge for edge in model.edges if event_id in (edge.events or [])]
@@ -1133,7 +1134,7 @@ def form_link(model: DependencyModel, o: ViewOptions, from_form: str, to_form: s
     """The edges from fields of form ``from_form`` to fields of form ``to_form`` that the options show, grouped by dependent field."""
     form_of = _form_of(model)
     edges = [edge for edge in model.edges if _edge_passes(o, edge) and form_of(edge.from_) == from_form and form_of(edge.to) == to_form]
-    by_dependent: Dict[str, List[Edge]] = {}
+    by_dependent: dict[str, list[Edge]] = {}
     for edge in edges:
         by_dependent.setdefault(edge.to, []).append(edge)
     return {
@@ -1186,7 +1187,7 @@ def edge_search_text(model: DependencyModel, edge: Edge) -> str:
     return text
 
 
-def filter_edges(model: DependencyModel, o: ViewOptions, query: str) -> List[Edge]:
+def filter_edges(model: DependencyModel, o: ViewOptions, query: str) -> list[Edge]:
     """The edges the filter lets through and the query matches, in model order."""
     normalised = js_trim(query.lower())
     return [edge for edge in model.edges if _edge_passes(o, edge) and (not normalised or normalised in edge_search_text(model, edge))]
@@ -1207,7 +1208,7 @@ def to_csv(model: DependencyModel, edges: Iterable[Edge]) -> str:
     def quote(value: Any) -> str:
         return '"' + ("" if value is None else str(value)).replace('"', '""') + '"'
 
-    rows: List[List[str]] = [["source_field", "source_form", "dependent_field", "dependent_form", "dependency_type", "expression"]]
+    rows: list[list[str]] = [["source_field", "source_form", "dependent_field", "dependent_form", "dependency_type", "expression"]]
     for edge in edges:
         target = model.node_info(edge.to)
         logic = target if is_logic_node(target) else None
@@ -1221,7 +1222,7 @@ def to_csv(model: DependencyModel, edges: Iterable[Edge]) -> str:
 
 # ---------- what-if structure (src/lib/whatIf.ts) ----------
 
-def is_derivable(field: Optional[Mapping[str, Any]]) -> bool:
+def is_derivable(field: Mapping[str, Any] | None) -> bool:
     """True for a calculated field, and for a field with a top-level ``@DEFAULT``: the fields whose value can be worked out from other fields."""
     if not field:
         return False
@@ -1229,7 +1230,7 @@ def is_derivable(field: Optional[Mapping[str, Any]]) -> bool:
     return js_trim(calc) != "" or top_level_default(field.get("annotation") or "") is not None
 
 
-def _derivation_inputs(model: DependencyModel, field: Mapping[str, Any]) -> List[str]:
+def _derivation_inputs(model: DependencyModel, field: Mapping[str, Any]) -> list[str]:
     """The fields a derivable field's value is worked out from: those its calculation, or its ``@DEFAULT`` text, refers to (defined fields only)."""
     cache = _index(model).derivation_inputs
     variable = field["variable"]
@@ -1245,14 +1246,14 @@ def _derivation_inputs(model: DependencyModel, field: Mapping[str, Any]) -> List
     return found
 
 
-def _visibility_targets_of(model: DependencyModel, variable: str) -> List[str]:
+def _visibility_targets_of(model: DependencyModel, variable: str) -> list[str]:
     """What ``variable`` directly decides the visibility of: the fields and form nodes with branching, action-tag or form display logic that names it."""
     return _unique(edge.to for edge in _index(model).edges_from.get(variable, []) if edge.type in _VISIBILITY_EDGES)
 
 
-def _derived_from(model: DependencyModel, variable: str) -> List[str]:
+def _derived_from(model: DependencyModel, variable: str) -> list[str]:
     """The derivable fields whose value is worked out from ``variable``: those whose calculation, or top-level ``@DEFAULT`` text, names it."""
-    found: List[str] = []
+    found: list[str] = []
     for edge in _index(model).edges_from.get(variable, []):
         if edge.type not in ("calc", "actiontag"):
             continue
@@ -1262,7 +1263,7 @@ def _derived_from(model: DependencyModel, variable: str) -> List[str]:
     return _unique(found)
 
 
-def dependents_of(model: DependencyModel, variable: str, calculations: bool = False) -> List[str]:
+def dependents_of(model: DependencyModel, variable: str, calculations: bool = False) -> list[str]:
     """The fields and form nodes whose visibility depends on ``variable``: directly, via branching / actiontag / formlogic edges.
 
     With ``calculations`` also those that depend on it through a chain of calculations and defaults, which only compute a value and so cost
@@ -1271,7 +1272,7 @@ def dependents_of(model: DependencyModel, variable: str, calculations: bool = Fa
     direct = _visibility_targets_of(model, variable)
     if not calculations:
         return direct
-    via_calculations: List[str] = []
+    via_calculations: list[str] = []
     reached = {variable}
     queue = deque([variable])
     while queue:
@@ -1285,7 +1286,7 @@ def dependents_of(model: DependencyModel, variable: str, calculations: bool = Fa
     return _unique([*direct, *(target for target in via_calculations if target != variable)])
 
 
-def _direct_controllers_of(model: DependencyModel, node_id: str, calculations: bool) -> List[str]:
+def _direct_controllers_of(model: DependencyModel, node_id: str, calculations: bool) -> list[str]:
     """The variables that directly decide whether a field or form node is shown: its branching logic and action tags, and for a field the
     display logic of its form. With ``calculations``, the inputs of a calculated field too."""
     field = model.by_var.get(node_id)
@@ -1297,16 +1298,16 @@ def _direct_controllers_of(model: DependencyModel, node_id: str, calculations: b
     return _unique(edge.from_ for edge in chosen)
 
 
-def controllers_of(model: DependencyModel, node_id: str, calculations: bool = False) -> List[Dict[str, Any]]:
+def controllers_of(model: DependencyModel, node_id: str, calculations: bool = False) -> list[dict[str, Any]]:
     """Working backwards: every variable that can decide whether ``node_id`` is shown, nearest first, each listed once at its smallest depth.
 
     Calculations are not followed unless ``calculations`` is set. The node itself is never listed, even in a cycle.
     """
-    found: Dict[str, int] = {node_id: 0}
+    found: dict[str, int] = {node_id: 0}
     frontier = [node_id]
     depth = 1
     while frontier:
-        following: List[str] = []
+        following: list[str] = []
         for current in frontier:
             # with `calculations`, a calculated controller is followed into its inputs, though the node itself is not
             for variable in _direct_controllers_of(model, current, calculations and current != node_id):
@@ -1320,10 +1321,10 @@ def controllers_of(model: DependencyModel, node_id: str, calculations: bool = Fa
     return [{"variable": variable, "depth": depth} for variable, depth in found.items()]
 
 
-def _downstream_calculations_of(model: DependencyModel, variable: str) -> List[str]:
+def _downstream_calculations_of(model: DependencyModel, variable: str) -> list[str]:
     """The calculated and defaulted fields ``variable`` feeds, whose results go on to decide something."""
     reached = {variable}
-    found: List[str] = []
+    found: list[str] = []
     queue = deque([variable])
     while queue:
         for derived in _derived_from(model, queue.popleft()):
@@ -1349,7 +1350,7 @@ def _downstream_calculations_of(model: DependencyModel, variable: str) -> List[s
     return [derived for derived in found if decides_something(derived)]
 
 
-def calculation_chain_of(model: DependencyModel, node_id: str) -> List[str]:
+def calculation_chain_of(model: DependencyModel, node_id: str) -> list[str]:
     """The calculations and defaults connected to a field, inputs first: every calculated or defaulted field that can decide whether
     ``node_id`` is shown, or whose value ``node_id`` feeds and goes on to decide something, or that is ``node_id``; each after the fields it
     is worked out from, listed once, in project order where that does not matter."""
@@ -1361,10 +1362,10 @@ def calculation_chain_of(model: DependencyModel, node_id: str) -> List[str]:
     ])
     roots = [variable for variable in roots if is_derivable(model.by_var.get(variable))]
     roots.sort(key=lambda variable: position.get(variable, 0))
-    seen: Set[str] = set()
-    ordered: List[str] = []
+    seen: set[str] = set()
+    ordered: list[str] = []
 
-    def inputs_of(variable: str) -> List[str]:
+    def inputs_of(variable: str) -> list[str]:
         field = model.by_var.get(variable)
         return _derivation_inputs(model, field) if field is not None and is_derivable(field) else []
 
@@ -1386,7 +1387,7 @@ def calculation_chain_of(model: DependencyModel, node_id: str) -> List[str]:
     return ordered
 
 
-def _form_used_in_event(model: DependencyModel, form_id: str, event: Optional[str]) -> bool:
+def _form_used_in_event(model: DependencyModel, form_id: str, event: str | None) -> bool:
     """False when an event is chosen and the form is not designated in it (unknown event ids are not held against the form)."""
     if event is None:
         return True
@@ -1394,7 +1395,7 @@ def _form_used_in_event(model: DependencyModel, form_id: str, event: Optional[st
     return definition is None or form_id in definition["forms"]
 
 
-def events_to_evaluate(model: DependencyModel, node_id: str, selected_event: Optional[str]) -> List[Optional[str]]:
+def events_to_evaluate(model: DependencyModel, node_id: str, selected_event: str | None) -> list[str | None]:
     """The events in which to judge a field or form node (``form:<id>``): the selected event when its form is used there (or no event is
     selected), otherwise every event its form is used in, in project order."""
     field = model.by_var.get(node_id)
@@ -1406,7 +1407,7 @@ def events_to_evaluate(model: DependencyModel, node_id: str, selected_event: Opt
     return list(events) if events else [selected_event]
 
 
-def events_for_field(model: DependencyModel, variable: str) -> List[str]:
+def events_for_field(model: DependencyModel, variable: str) -> list[str]:
     """The events whose forms include the field's form, in project order (empty for a non-longitudinal project)."""
     field = model.by_var.get(variable)
     form_id = field["form"] if field is not None else None
@@ -1421,11 +1422,11 @@ class Project:
     def __init__(self, parsed: Mapping[str, Any]) -> None:
         self.parsed = parsed
         self.model: DependencyModel = build_model(parsed)
-        self._analysis: Optional[JSON] = None
-        self._structure: Dict[Tuple[str, bool], JSON] = {}
+        self._analysis: JSON | None = None
+        self._structure: dict[tuple[str, bool], JSON] = {}
 
     @classmethod
-    def from_xml(cls, text: str, progress: Optional[Callable[[str], None]] = None) -> "Project":
+    def from_xml(cls, text: str, progress: Callable[[str], None] | None = None) -> Project:
         """Load from the text of a REDCap CDISC ODM metadata file. ``progress`` is told which stage has begun (``"parsing"``, ``"building"``)."""
         if progress is not None:
             progress("parsing")
@@ -1448,7 +1449,7 @@ class Project:
         model = self.model
         fields = self.parsed.get("fields") or []
         by_defined = {item["variable"]: item for item in fields}
-        smart_names: Dict[str, None] = {}
+        smart_names: dict[str, None] = {}
         for dependencies in model.smart_deps.values():
             for dependency in dependencies:
                 for name in dependency["smart"]:
@@ -1471,7 +1472,7 @@ class Project:
         if self._analysis is None:
             analysis = self.model.analysis
 
-            def triples(edges: Iterable[Edge]) -> List[JSON]:
+            def triples(edges: Iterable[Edge]) -> list[JSON]:
                 return [{"from": edge.from_, "to": edge.to, "type": edge.type} for edge in edges]
 
             self._analysis = {
@@ -1491,30 +1492,30 @@ class Project:
             }
         return self._analysis
 
-    def view(self, filter_: Optional[Mapping[str, Any]]) -> JSON:
+    def view(self, filter_: Mapping[str, Any] | None) -> JSON:
         options = ViewOptions(filter_)
         if options.forms_none:
             return {"level": options.level, "nodes": [], "edges": [], "groups": []}
         return build_view(self.model, options)
 
-    def neighbors(self, node_id: str, direction: str, filter_: Optional[Mapping[str, Any]]) -> List[str]:
+    def neighbors(self, node_id: str, direction: str, filter_: Mapping[str, Any] | None) -> list[str]:
         return neighbors(self.model, ViewOptions(filter_), node_id, direction)
 
-    def node(self, node_id: str, filter_: Optional[Mapping[str, Any]]) -> JSON:
+    def node(self, node_id: str, filter_: Mapping[str, Any] | None) -> JSON:
         return node_detail(self.model, node_id, ViewOptions(filter_))
 
-    def link(self, from_form: str, to_form: str, filter_: Optional[Mapping[str, Any]]) -> JSON:
+    def link(self, from_form: str, to_form: str, filter_: Mapping[str, Any] | None) -> JSON:
         return form_link(self.model, ViewOptions(filter_), from_form, to_form)
 
-    def edges(self, query: str, filter_: Optional[Mapping[str, Any]], limit: int) -> JSON:
+    def edges(self, query: str, filter_: Mapping[str, Any] | None, limit: int) -> JSON:
         return edges_page(self.model, query, ViewOptions(filter_), limit)
 
-    def csv(self, types: Optional[Sequence[str]] = None) -> str:
+    def csv(self, types: Sequence[str] | None = None) -> str:
         """Every dependency, or only those of the given types, as CSV."""
         chosen = self.model.edges if types is None else [edge for edge in self.model.edges if edge.type in set(types)]
         return to_csv(self.model, chosen)
 
-    def field_structure(self, variable: str, derive: bool, event: Optional[str] = None) -> JSON:
+    def field_structure(self, variable: str, derive: bool, event: str | None = None) -> JSON:
         """What the What if tab reads about one field's place in the logic, cached per field and ``derive``: what it affects, what controls it,
         its calculation chain, its events, and the events to judge each connected node in (for the selected ``event``)."""
         key = (variable, derive)
@@ -1535,7 +1536,7 @@ class Project:
         connected = _unique([variable, *found["affects"], *(item["variable"] for item in found["controllers"]), *found["chain"]])
         return {**found, "eventsToEvaluate": {node: events_to_evaluate(self.model, node, event) for node in connected}}
 
-    def handle(self, request: Union[str, Mapping[str, Any]]) -> Any:
+    def handle(self, request: str | Mapping[str, Any]) -> Any:
         """One request about the model, as plain JSON-serialisable data. ``request["kind"]`` is one of:
 
         * ``catalogue`` / ``summary`` / ``analysis``: the project and its nodes, load counts, and the analysis (worked out once).
@@ -1568,4 +1569,4 @@ class Project:
             return self.csv(data.get("types"))
         if kind == "fieldStructure":
             return self.field_structure(data["id"], bool(data.get("derive", False)), data.get("event"))
-        raise ValueError("unknown request kind %r" % (kind,))
+        raise ValueError(f"unknown request kind {kind!r}")

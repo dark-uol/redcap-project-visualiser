@@ -52,7 +52,7 @@ class FocusReach(unittest.TestCase):
         self.assertEqual(focus_reach(edges, "s", "down", 5), {"s", "x", "y"})
 
     def test_a_long_chain_does_not_recurse(self):
-        edges = [("n%d" % i, "n%d" % (i + 1)) for i in range(20000)]
+        edges = [(f"n{i}", f"n{i + 1}") for i in range(20000)]
         self.assertEqual(len(focus_reach(edges, "n0", "down", 50000)), 20001)
 
 
@@ -136,7 +136,7 @@ class Structure(unittest.TestCase):
         self.assertEqual(sorted(calculation_chain_of(self.model, "loop1")), ["loop1", "loop2"])
 
     def test_a_long_calculation_chain_does_not_recurse(self):
-        fields = [field("v0")] + [field("v%d" % i, calc="[v%d] + 1" % (i - 1)) for i in range(1, 6000)] + [field("last", branching="[v5999] = 1")]
+        fields = [field("v0")] + [field(f"v{i}", calc=f"[v{i - 1}] + 1") for i in range(1, 6000)] + [field("last", branching="[v5999] = 1")]
         model = build_model(project(fields))
         chain = calculation_chain_of(model, "last")
         self.assertEqual((len(chain), chain[0], chain[-1]), (6000, "v0", "v5999"))

@@ -13,7 +13,6 @@ module's ``difference_class`` over a real project's logic (kept local, never com
 import json
 import os
 import unittest
-from typing import Optional, Set
 
 from redcap_display.logic import _Fail, _Field, _Syntax, _walk, parse_logic
 from redcap_display.references import _TOKEN, extract_refs
@@ -22,8 +21,8 @@ DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 MAXIMUM_NAME = 120
 
 
-def tokenizer_names(text: str) -> Set[str]:
-    names: Set[str] = set()
+def tokenizer_names(text: str) -> set[str]:
+    names: set[str] = set()
     for node in _walk(parse_logic(text)):
         if isinstance(node, _Field):
             names.add(node.ref.name)
@@ -32,7 +31,7 @@ def tokenizer_names(text: str) -> Set[str]:
     return names
 
 
-def regex_names(text: str) -> Set[str]:
+def regex_names(text: str) -> set[str]:
     return {token.name for token in extract_refs(text)}
 
 
@@ -51,11 +50,19 @@ def _quoted_spans(text: str):
 
 def _token_in_quotes(text: str) -> bool:
     spans = _quoted_spans(text)
-    return any(start < match.start() < end for match in _TOKEN.finditer(text) for start, end in spans)
+    return any(
+        start < match.start() < end
+        for match in _TOKEN.finditer(text)
+        for start, end in spans
+    )
 
 
 def _token_in_comment(text: str) -> bool:
-    return any(match.start() > text.find("//") for match in _TOKEN.finditer(text)) if "//" in text else False
+    return (
+        any(match.start() > text.find("//") for match in _TOKEN.finditer(text))
+        if "//" in text
+        else False
+    )
 
 
 def _has_rejected_node(text: str) -> bool:
@@ -64,26 +71,33 @@ def _has_rejected_node(text: str) -> bool:
 
 #: name -> predicate(text, kind). The first that holds names the class, so the specific ones come before the catch-all of logic that does not parse.
 CLASSES = {
-    "not an expression (@DEFAULT / @SETVALUE text, calcdate and calctext arguments)": lambda text, kind: kind not in ("branching", "calc", "if"),
+    "not an expression (@DEFAULT / @SETVALUE text, calcdate and calctext arguments)": lambda text, kind: kind
+    not in ("branching", "calc", "if"),
     "reference inside a quoted string": lambda text, kind: _token_in_quotes(text),
     "reference inside a // comment": lambda text, kind: _token_in_comment(text),
     "unclosed bracket": lambda text, kind: text.count("[") > text.count("]"),
-    "logic REDCap rejects or that does not parse (^, ==, unary minus, not(), chained comparison, whole or in part)": lambda text, kind: _has_rejected_node(text),
+    "logic REDCap rejects or that does not parse (^, ==, unary minus, not(), chained comparison, whole or in part)": lambda text, kind: _has_rejected_node(
+        text
+    ),
 }
 
 
-def difference_class(text: str, kind: str = "branching") -> Optional[str]:
+def difference_class(text: str, kind: str = "branching") -> str | None:
     """None when the two agree (or only the allowed long-name gap), else the name of the class the difference is in; raises for an unlisted class."""
     tokenizer, regex = tokenizer_names(text), regex_names(text)
     missed = tokenizer - regex
     if missed and not all(len(name) > MAXIMUM_NAME for name in missed):
-        raise AssertionError("the tokenizer finds %r that the regex misses in %r" % (sorted(missed), text))
+        raise AssertionError(
+            f"the tokenizer finds {sorted(missed)!r} that the regex misses in {text!r}"
+        )
     if not regex - tokenizer:
         return None
     for name, predicate in CLASSES.items():
         if predicate(text, kind):
             return name
-    raise AssertionError("unlisted class: the regex finds %r more than the tokenizer in %r" % (sorted(regex - tokenizer), text))
+    raise AssertionError(
+        f"unlisted class: the regex finds {sorted(regex - tokenizer)!r} more than the tokenizer in {text!r}"
+    )
 
 
 HAND_WRITTEN = [
@@ -123,15 +137,21 @@ class ExtractorConsistency(unittest.TestCase):
                     self.assertIsNone(found)
                 else:
                     self.assertIsNotNone(found)
-                    self.assertTrue(found.startswith(expected) or expected in found, found)
+                    self.assertTrue(
+                        found.startswith(expected) or expected in found, found
+                    )
 
     def test_a_name_over_120_characters_is_the_one_case_where_the_regex_sees_less(self):
         text = "[" + "a" * 130 + "] = 1"
         self.assertEqual(regex_names(text), set())
         self.assertEqual(tokenizer_names(text), {"a" * 130})
 
-    def test_the_regex_finds_every_reference_the_tokenizer_does_in_every_recorded_logic_string(self):
-        with open(os.path.join(DIRECTORY, "redcap_vectors.json"), encoding="utf-8") as handle:
+    def test_the_regex_finds_every_reference_the_tokenizer_does_in_every_recorded_logic_string(
+        self,
+    ):
+        with open(
+            os.path.join(DIRECTORY, "redcap_vectors.json"), encoding="utf-8"
+        ) as handle:
             probes = json.load(handle)["probes"]
         kinds = {}
         for probe in probes:
@@ -139,7 +159,9 @@ class ExtractorConsistency(unittest.TestCase):
         self.assertGreater(len(kinds), 1000)
         seen = set()
         for text, kind in kinds.items():
-            found = difference_class(text, kind)  # raises for a miss or an unlisted class
+            found = difference_class(
+                text, kind
+            )  # raises for a miss or an unlisted class
             if found:
                 seen.add(found)
         # the corpus exercises the non-expression and rejected-logic classes; the others are covered by the hand-written cases

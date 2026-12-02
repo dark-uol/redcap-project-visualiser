@@ -268,7 +268,7 @@ class Analysis(unittest.TestCase):
 
     def test_a_long_chain_does_not_hit_the_recursion_limit(self):
         count = 6000
-        fields = [field("v0")] + [field("v%d" % i, branching="[v%d] = 1" % (i - 1)) for i in range(1, count)]
+        fields = [field("v0")] + [field(f"v{i}", branching=f"[v{i - 1}] = 1") for i in range(1, count)]
         analysis = build_model(project(fields)).analysis
         self.assertEqual(analysis.max_chain, count - 1)
         self.assertEqual(len(analysis.longest_chain), count)
@@ -276,7 +276,7 @@ class Analysis(unittest.TestCase):
 
     def test_a_long_circle_is_one_group(self):
         count = 5000
-        fields = [field("v%d" % i, branching="[v%d] = 1" % ((i - 1) % count)) for i in range(count)]
+        fields = [field(f"v{i}", branching=f"[v{(i - 1) % count}] = 1") for i in range(count)]
         analysis = build_model(project(fields)).analysis
         self.assertEqual([len(group) for group in analysis.cycles], [count])
 

@@ -16,7 +16,8 @@ Differences from the TypeScript parser, by design: the error text of invalid XML
 
 import re
 import xml.parsers.expat as expat
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any
+from collections.abc import Iterator
 
 from .references import JS_WHITESPACE, extract_refs, js_trim
 
@@ -40,22 +41,22 @@ class Element:
 
     __slots__ = ("name", "attributes", "parent", "children", "content")
 
-    def __init__(self, name: str, attributes: List[Tuple[str, str]], parent: Optional["Element"]) -> None:
+    def __init__(self, name: str, attributes: list[tuple[str, str]], parent: Element | None) -> None:
         self.name = name
         self.attributes = attributes
         self.parent = parent
-        self.children: List[Element] = []
+        self.children: list[Element] = []
         #: child nodes in order: an Element, or a str (one text or CDATA node)
-        self.content: List[Any] = []
+        self.content: list[Any] = []
 
-    def text_nodes(self) -> List[str]:
+    def text_nodes(self) -> list[str]:
         """The values of the direct text and CDATA child nodes (``childNodes`` of node type 3 and 4)."""
         return [node for node in self.content if isinstance(node, str)]
 
     def text_content(self) -> str:
         """``textContent``: all descendant text and CDATA, in order."""
-        pieces: List[str] = []
-        stack: List[Any] = [self]
+        pieces: list[str] = []
+        stack: list[Any] = [self]
         while stack:
             node = stack.pop()
             if isinstance(node, str):
@@ -64,7 +65,7 @@ class Element:
                 stack.extend(reversed(node.content))
         return "".join(pieces)
 
-    def descendants(self) -> Iterator["Element"]:
+    def descendants(self) -> Iterator[Element]:
         """Every element below this one, in document order."""
         stack = list(reversed(self.children))
         while stack:
@@ -72,9 +73,9 @@ class Element:
             yield node
             stack.extend(reversed(node.children))
 
-    def contains(self, other: "Element") -> bool:
+    def contains(self, other: Element) -> bool:
         """``Node.contains``: this element is ``other`` or one of its ancestors."""
-        node: Optional[Element] = other
+        node: Element | None = other
         while node is not None:
             if node is self:
                 return True
@@ -86,7 +87,7 @@ class _Document(Element):
     """The document node: its only child is the root element, and the root has no ``parentElement``."""
 
 
-def _split_name(qualified: str) -> Tuple[str, str]:
+def _split_name(qualified: str) -> tuple[str, str]:
     prefix, separator, local = qualified.rpartition(":")
     return (prefix, local) if separator else ("", qualified)
 
@@ -94,17 +95,17 @@ def _split_name(qualified: str) -> Tuple[str, str]:
 def _parse_document(text: str) -> _Document:
     """Read XML into the small DOM; raise ``ValueError('Not valid XML: ...')`` when it is not well formed."""
     document = _Document("#document", [], None)
-    state: Dict[str, Any] = {"current": document, "scopes": [{"xml": True}], "open_text": False, "cdata": False}
+    state: dict[str, Any] = {"current": document, "scopes": [{"xml": True}], "open_text": False, "cdata": False}
     parser = expat.ParserCreate()
     parser.ordered_attributes = True
 
     def fail(message: str) -> None:
         raise ValueError("Not valid XML: " + message)
 
-    def start_element(name: str, flat: List[str]) -> None:
+    def start_element(name: str, flat: list[str]) -> None:
         pairs = [(flat[index], flat[index + 1]) for index in range(0, len(flat), 2)]
         scope = dict(state["scopes"][-1])
-        for key, value in pairs:
+        for key, _value in pairs:
             if key == "xmlns":
                 scope[""] = True
             elif key.startswith("xmlns:"):
@@ -169,7 +170,7 @@ def _parse_document(text: str) -> _Document:
 # ---------------------------------------------------------------- helpers named as in parser.ts
 
 
-def _number_or_none(text: str) -> Optional[Any]:
+def _number_or_none(text: str) -> Any | None:
     """A finite number from an attribute string (``Number()`` semantics), or None when empty or not numeric."""
     trimmed = js_trim(text)
     if trimmed == "":
@@ -204,7 +205,7 @@ def _attribute(element: Element, name: str) -> str:
 def _media_value(element: Element, word: str) -> str:
     """Tolerant lookup: attribute or child element whose local name equals (preferred) or contains ``word``."""
     wanted = word.lower()
-    hit: Optional[Tuple[bool, str]] = None
+    hit: tuple[bool, str] | None = None
     candidates = list(element.attributes) + [(child.name, child.text_content()) for child in element.children]
     for name, value in candidates:
         lowered = name.lower()
@@ -215,21 +216,21 @@ def _media_value(element: Element, word: str) -> str:
     return hit[1] if hit else ""
 
 
-def _kids(element: Element, name: str) -> List[Element]:
+def _kids(element: Element, name: str) -> list[Element]:
     lowered = name.lower()
     return [child for child in element.children if child.name.lower() == lowered]
 
 
-def _all(root: Element, name: str) -> List[Element]:
+def _all(root: Element, name: str) -> list[Element]:
     """``getElementsByTagNameNS('*', name)``: on the document the root element is included, on an element only its descendants."""
     return [element for element in root.descendants() if name == "*" or element.name == name]
 
 
-def _strip_html(text: Optional[str]) -> str:
+def _strip_html(text: str | None) -> str:
     return js_trim(_WS_RUN.sub(" ", _TAG.sub(" ", text or "")))
 
 
-def _decode_entity(match: "re.Match[str]") -> str:
+def _decode_entity(match: re.Match[str]) -> str:
     decimal, hexadecimal, named = match.group(1), match.group(2), match.group(3)
     if named:
         return _ENTITIES.get(named, match.group(0))
@@ -239,7 +240,7 @@ def _decode_entity(match: "re.Match[str]") -> str:
     return match.group(0)
 
 
-def _clean_label(text: Optional[str]) -> str:
+def _clean_label(text: str | None) -> str:
     """``stripHtml`` + single-pass decode of numeric and common named entities (labels only, never logic)."""
     return js_trim(_WS_RUN.sub(" ", _ENTITY.sub(_decode_entity, _strip_html(text))))
 
@@ -251,16 +252,16 @@ def _utf16_length(text: str) -> int:
 # ---------------------------------------------------------------- form display logic
 
 
-def _parse_form_display_logic(document: _Document, forms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    direct: List[Dict[str, Any]] = []
+def _parse_form_display_logic(document: _Document, forms: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    direct: list[dict[str, Any]] = []
     known = {form["id"] for form in forms}
     for element in _all(document, "FormDisplayLogicConditions"):
         logic = _attribute(element, "control_condition")
         forms_events = _attribute(element, "forms_events")
         if not logic or not forms_events:
             continue
-        chosen: Dict[str, None] = {}
-        pairs: List[Dict[str, str]] = []
+        chosen: dict[str, None] = {}
+        pairs: list[dict[str, str]] = []
         for piece in forms_events.split(","):
             parts = js_trim(piece).split(":")
             form_id = parts.pop()
@@ -273,14 +274,14 @@ def _parse_form_display_logic(document: _Document, forms: List[Dict[str, Any]]) 
     if direct:
         return direct
 
-    identifiers: Dict[str, str] = {}
+    identifiers: dict[str, str] = {}
     for form in forms:
         identifiers[form["id"]] = form["id"]
         identifiers[form["label"]] = form["id"]
     candidates = [element for element in _all(document, "*") if re.search("FormDisplayLogic", element.name, _ASCII_IGNORE_CASE)]
 
-    def texts(element: Element) -> List[str]:
-        found: List[str] = [value for _name, value in element.attributes]
+    def texts(element: Element) -> list[str]:
+        found: list[str] = [value for _name, value in element.attributes]
         for child in element.descendants():
             found.extend(value for _name, value in child.attributes)
             if not child.children:
@@ -290,12 +291,12 @@ def _parse_form_display_logic(document: _Document, forms: List[Dict[str, Any]]) 
         trimmed = [js_trim(item) for item in found]
         return [item for item in trimmed if item]
 
-    def rule(element: Element) -> Optional[Dict[str, Any]]:
+    def rule(element: Element) -> dict[str, Any] | None:
         values = texts(element)
         with_brackets = [item for item in values if re.search(r"\[[^\]]+\]", item)]
         ordered = sorted(with_brackets, key=lambda item: -_utf16_length(item))
         logic = ordered[0] if ordered else None
-        chosen: Dict[str, None] = {}
+        chosen: dict[str, None] = {}
         for item in values:
             for piece in re.split(r"[,;|]", item):
                 form_id = identifiers.get(js_trim(piece))
@@ -310,7 +311,7 @@ def _parse_form_display_logic(document: _Document, forms: List[Dict[str, Any]]) 
             found.append((element, result))
     deepest = [pair for pair in found if not any(other[0] is not pair[0] and pair[0].contains(other[0]) for other in found)]
     seen = set()
-    rules: List[Dict[str, Any]] = []
+    rules: list[dict[str, Any]] = []
     for _element, result in deepest:
         key = result["logic"] + "|" + ",".join(result["forms"])
         if key in seen:
@@ -338,16 +339,16 @@ def _is_logic_element(local_name: str) -> bool:
     return bool(_LOGIC_MATCH.search(local_name)) and not _FORM_DISPLAY_LOGIC.search(local_name)
 
 
-def _parse_logic_sources(document: _Document) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
-    counts: Dict[str, int] = {}
+def _parse_logic_sources(document: _Document) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
 
     def process(element: Element) -> None:
         local_name = element.name
         if not _is_logic_element(local_name):
             return
         label = ""
-        values: List[str] = []
+        values: list[str] = []
         for name, value in element.attributes:
             if not label and _LABEL_NAME.search(name) and not _FORM_WORD.search(name) and js_trim(value):
                 label = js_trim(value)
@@ -400,10 +401,10 @@ def _parse_logic_sources(document: _Document) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------- missing data codes
 
 
-def _missing_data_entries(document: _Document) -> List[Tuple[str, Optional[str]]]:
+def _missing_data_entries(document: _Document) -> list[tuple[str, str | None]]:
     elements = _all(document, "MissingDataCodes")
     text = elements[0].text_content() if elements else ""
-    entries: List[Tuple[str, Optional[str]]] = []
+    entries: list[tuple[str, str | None]] = []
     for entry in re.split(r"\r?\n|\\n", text):
         comma = entry.find(",")
         entries.append((js_trim(entry), None) if comma < 0 else (js_trim(entry[:comma]), js_trim(entry[comma + 1:])))
@@ -413,7 +414,7 @@ def _missing_data_entries(document: _Document) -> List[Tuple[str, Optional[str]]
 # ---------------------------------------------------------------- the parser
 
 
-def _parse_checkbox_choices(raw: str) -> List[Dict[str, str]]:
+def _parse_checkbox_choices(raw: str) -> list[dict[str, str]]:
     if not raw:
         return []
     choices = []
@@ -423,7 +424,7 @@ def _parse_checkbox_choices(raw: str) -> List[Dict[str, str]]:
     return choices
 
 
-def parse_odm(text: str) -> Dict[str, Any]:
+def parse_odm(text: str) -> dict[str, Any]:
     """Parse an ODM / REDCap project XML string into a ``ParsedODM`` dict; raise ``ValueError`` when it is not usable."""
     document = _parse_document(text)
     root = document.children[0]
@@ -440,7 +441,7 @@ def parse_odm(text: str) -> Dict[str, Any]:
             project_name = _attribute(study, "OID")
     redcap_version = _attribute(root, "RedcapVersion") or _attribute(root, "SourceSystemVersion")
 
-    code_lists: Dict[str, List[Dict[str, str]]] = {}
+    code_lists: dict[str, list[dict[str, str]]] = {}
     for code_list in _all(document, "CodeList"):
         checkbox = _parse_checkbox_choices(_attribute(code_list, "CheckboxChoices"))
         if checkbox:
@@ -452,11 +453,11 @@ def parse_odm(text: str) -> Dict[str, Any]:
             items.append({"code": _attribute(item, "CodedValue"), "label": js_trim(translated[0].text_content()) if translated else ""})
         code_lists[_attribute(code_list, "OID")] = items
 
-    group_items: Dict[str, List[str]] = {}
+    group_items: dict[str, list[str]] = {}
     for group in _all(document, "ItemGroupDef"):
         group_items[_attribute(group, "OID")] = [_attribute(reference, "ItemOID") for reference in _kids(group, "ItemRef")]
-    forms: List[Dict[str, Any]] = []
-    item_form: Dict[str, Dict[str, Any]] = {}
+    forms: list[dict[str, Any]] = []
+    item_form: dict[str, dict[str, Any]] = {}
     form_definitions = _all(document, "FormDef")
     for definition in form_definitions:
         oid = _attribute(definition, "OID")
@@ -470,7 +471,7 @@ def parse_odm(text: str) -> Dict[str, Any]:
                 if item_oid not in item_form:
                     item_form[item_oid] = form
         forms.append(form)
-    no_form: Dict[str, Any] = {"id": "(no form)", "label": "(no form)", "repeating": False, "fields": []}
+    no_form: dict[str, Any] = {"id": "(no form)", "label": "(no form)", "repeating": False, "fields": []}
     repeating_instruments = [
         {
             "form": _attribute(element, "RepeatInstrument") or _attribute(element, "FormName"),
@@ -479,7 +480,7 @@ def parse_odm(text: str) -> Dict[str, Any]:
         for element in _all(document, "RepeatingInstrument")
     ]
 
-    fields: List[Dict[str, Any]] = []
+    fields: list[dict[str, Any]] = []
     seen_variables = set()
     for item in _all(document, "ItemDef"):
         oid = _attribute(item, "OID")
@@ -507,7 +508,7 @@ def parse_odm(text: str) -> Dict[str, Any]:
             "videoUrl": _media_value(item, "VideoUrl"),
             "videoInline": bool(re.fullmatch("y|yes|true|1", _media_value(item, "VideoDisplayInline"), _ASCII_IGNORE_CASE)),
         }
-        field: Dict[str, Any] = {
+        field: dict[str, Any] = {
             "variable": variable,
             "oid": oid,
             "type": _attribute(item, "FieldType") or _attribute(item, "DataType"),
@@ -538,13 +539,13 @@ def parse_odm(text: str) -> Dict[str, Any]:
         forms.append(no_form)
     form_logic = _parse_form_display_logic(document, forms)
 
-    form_by_oid: Dict[str, Optional[str]] = {}
+    form_by_oid: dict[str, str | None] = {}
     for index, definition in enumerate(form_definitions):
         form_by_oid[_attribute(definition, "OID")] = forms[index]["id"] if index < len(forms) else None
-    events: List[Dict[str, Any]] = []
+    events: list[dict[str, Any]] = []
     for definition in _all(document, "StudyEventDef"):
         oid = _attribute(definition, "OID")
-        event: Dict[str, Any] = {
+        event: dict[str, Any] = {
             "id": _attribute(definition, "UniqueEventName") or (oid[6:] if oid.startswith("Event.") else oid),
             "label": _attribute(definition, "Name") or oid,
             "arm": _attribute(definition, "ArmNum"),
@@ -559,7 +560,7 @@ def parse_odm(text: str) -> Dict[str, Any]:
             form_id for form_id in (form_by_oid.get(_attribute(reference, "FormOID")) for reference in _all(definition, "FormRef")) if form_id
         ]
         events.append(event)
-    arms: List[Dict[str, str]] = []
+    arms: list[dict[str, str]] = []
     for event in events:
         if event["arm"] and not any(arm["num"] == event["arm"] for arm in arms):
             arms.append({"num": event["arm"], "name": event["armName"] or "Arm " + event["arm"]})

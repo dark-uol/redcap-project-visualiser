@@ -29,7 +29,8 @@ TS behaviour kept exactly, because TS is the golden source until it is deleted (
 """
 
 from dataclasses import dataclass, field as dataclass_field
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any
+from collections.abc import Mapping, Sequence
 
 from .references import RefToken, extract_embeds, extract_refs, extract_smart, has_bracket_gap, js_trim
 
@@ -53,14 +54,14 @@ class Edge:
     expr: str
     cross: bool
     missing: bool
-    events: Optional[List[str]] = None
-    smart: Optional[List[str]] = None
-    target_all_events: Optional[bool] = None
-    target_events: Optional[List[str]] = None
+    events: list[str] | None = None
+    smart: list[str] | None = None
+    target_all_events: bool | None = None
+    target_events: list[str] | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """The TypeScript ``Edge`` as JSON: unset optional members are left out."""
-        out: Dict[str, Any] = {"from": self.from_, "to": self.to, "type": self.type, "expr": self.expr, "cross": self.cross, "missing": self.missing}
+        out: dict[str, Any] = {"from": self.from_, "to": self.to, "type": self.type, "expr": self.expr, "cross": self.cross, "missing": self.missing}
         if self.events is not None:
             out["events"] = list(self.events)
         if self.smart is not None:
@@ -74,39 +75,39 @@ class Edge:
 
 @dataclass
 class Analysis:
-    degree: Dict[str, Tuple[int, int]]  # variable -> (in, out), logic sources not counted
-    isolated: List[str]
-    hubs: List[Tuple[str, int]]
-    heavy: List[Tuple[str, int]]
-    cycles: List[List[str]]
+    degree: dict[str, tuple[int, int]]  # variable -> (in, out), logic sources not counted
+    isolated: list[str]
+    hubs: list[tuple[str, int]]
+    heavy: list[tuple[str, int]]
+    cycles: list[list[str]]
     max_chain: int
     #: The longest logic chain, first dependency to last dependant; a step with several fields is a circular group.
-    longest_chain: List[List[str]]
+    longest_chain: list[list[str]]
     #: Per field: how many steps the longest chain of logic dependants starting at it has.
-    chain_length: Dict[str, int]
-    missing: List[Edge]
-    cross_form: List[Edge]
-    forward: List[Edge]
-    out: Dict[str, List[Edge]]
-    inn: Dict[str, List[Edge]]
+    chain_length: dict[str, int]
+    missing: list[Edge]
+    cross_form: list[Edge]
+    forward: list[Edge]
+    out: dict[str, list[Edge]]
+    inn: dict[str, list[Edge]]
 
 
 @dataclass
 class DependencyModel:
     parsed: Mapping[str, Any]
-    by_var: Dict[str, Dict[str, Any]]
-    ghosts: Dict[str, Dict[str, Any]]
-    form_nodes: Dict[str, Dict[str, Any]]
-    logic_nodes: Dict[str, Dict[str, Any]]
-    edges: List[Edge]
-    self_refs: List[Dict[str, str]]
-    forms_by_id: Dict[str, Dict[str, Any]]
+    by_var: dict[str, dict[str, Any]]
+    ghosts: dict[str, dict[str, Any]]
+    form_nodes: dict[str, dict[str, Any]]
+    logic_nodes: dict[str, dict[str, Any]]
+    edges: list[Edge]
+    self_refs: list[dict[str, str]]
+    forms_by_id: dict[str, dict[str, Any]]
     #: Per field: the event/context smart variables its logic sources use (no ``[field]`` edge is drawn for these).
-    smart_deps: Dict[str, List[Dict[str, Any]]]
+    smart_deps: dict[str, list[dict[str, Any]]]
     #: Edges leaving / entering each node id (every node kind), in edge order. Built at load: they are cheap and detail lookups need them.
-    out: Dict[str, List[Edge]] = dataclass_field(default_factory=dict)
-    inn: Dict[str, List[Edge]] = dataclass_field(default_factory=dict)
-    _analysis: Optional[Analysis] = dataclass_field(default=None, repr=False)
+    out: dict[str, list[Edge]] = dataclass_field(default_factory=dict)
+    inn: dict[str, list[Edge]] = dataclass_field(default_factory=dict)
+    _analysis: Analysis | None = dataclass_field(default=None, repr=False)
 
     @property
     def analysis(self) -> Analysis:
@@ -115,25 +116,25 @@ class DependencyModel:
             self._analysis = analyse(self)
         return self._analysis
 
-    def find_node(self, variable: str) -> Optional[Dict[str, Any]]:
+    def find_node(self, variable: str) -> dict[str, Any] | None:
         """The node behind an id, if the model knows it."""
         for nodes in (self.by_var, self.ghosts, self.form_nodes, self.logic_nodes):
             if variable in nodes:
                 return nodes[variable]
         return None
 
-    def node_info(self, variable: str) -> Dict[str, Any]:
+    def node_info(self, variable: str) -> dict[str, Any]:
         node = self.find_node(variable)
         if node is None:
             raise KeyError(variable)
         return node
 
 
-def _unique(values: Sequence[str]) -> List[str]:
+def _unique(values: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(values))
 
 
-def _annotate_reference_edge(edge: Optional[Edge], tokens: List[RefToken], index: int, event_ids: Set[str], smart: List[str]) -> None:
+def _annotate_reference_edge(edge: Edge | None, tokens: list[RefToken], index: int, event_ids: set[str], smart: list[str]) -> None:
     """Attach the event prefix and smart variables of the reference at ``tokens[index]`` to its edge. An event applies only to the
     token it directly prefixes (``[evt][var]``), so only the token just before ``index`` is checked, and only if adjacent."""
     if edge is None:
@@ -148,17 +149,17 @@ def _annotate_reference_edge(edge: Optional[Edge], tokens: List[RefToken], index
 
 def build_model(parsed: Mapping[str, Any]) -> DependencyModel:
     """``buildModel``: the nodes, edges, self references and smart dependencies of the project, with the analysis."""
-    fields: List[Dict[str, Any]] = list(parsed.get("fields") or [])
-    forms: List[Dict[str, Any]] = list(parsed.get("forms") or [])
-    by_var: Dict[str, Dict[str, Any]] = {}
+    fields: list[dict[str, Any]] = list(parsed.get("fields") or [])
+    forms: list[dict[str, Any]] = list(parsed.get("forms") or [])
+    by_var: dict[str, dict[str, Any]] = {}
     for item in fields:
         by_var[item["variable"]] = item
-    ghosts: Dict[str, Dict[str, Any]] = {}
-    edges: List[Edge] = []
-    edge_by_key: Dict[Tuple[str, str, str], Edge] = {}
-    self_refs: List[Dict[str, str]] = []
+    ghosts: dict[str, dict[str, Any]] = {}
+    edges: list[Edge] = []
+    edge_by_key: dict[tuple[str, str, str], Edge] = {}
+    self_refs: list[dict[str, str]] = []
     event_ids = {event["id"] for event in (parsed.get("events") or [])}
-    smart_deps: Dict[str, List[Dict[str, Any]]] = {}
+    smart_deps: dict[str, list[dict[str, Any]]] = {}
 
     # <form>_complete status pseudo-fields are valid references but not ItemDefs
     for form in forms:
@@ -171,7 +172,7 @@ def build_model(parsed: Mapping[str, Any]) -> DependencyModel:
                 "form": form["id"], "synthetic": True,
             }
 
-    def add(from_: str, to: str, type_: str, expr: str, cross: bool, check_side: str = "from") -> Optional[Edge]:
+    def add(from_: str, to: str, type_: str, expr: str, cross: bool, check_side: str = "from") -> Edge | None:
         """Add a dependency ``from_`` -> ``to``. The end named by ``check_side`` (default ``from``, the referenced field for references)
         must be defined: if it is not, a ghost is created for it and the edge is flagged ``missing``."""
         undefined_end = to if check_side == "to" else from_
@@ -223,7 +224,7 @@ def build_model(parsed: Mapping[str, Any]) -> DependencyModel:
                     edge.cross = True
                 _annotate_reference_edge(edge, tokens, index, event_ids, smart)
 
-    form_nodes: Dict[str, Dict[str, Any]] = {}
+    form_nodes: dict[str, dict[str, Any]] = {}
     for rule in parsed.get("formLogic") or []:
         for form_id in rule["forms"]:
             node = "form:" + form_id
@@ -252,7 +253,7 @@ def build_model(parsed: Mapping[str, Any]) -> DependencyModel:
                         edge.target_events = _unique((edge.target_events or []) + events_of_rule)
 
     # logic outside fields (alerts, survey queue, ...): one node each, fed by the existing fields it references
-    logic_nodes: Dict[str, Dict[str, Any]] = {}
+    logic_nodes: dict[str, dict[str, Any]] = {}
     for source in parsed.get("logicSources") or []:
         node = "logic:" + source["id"]
         tokens = extract_refs(source["logic"])
@@ -267,8 +268,8 @@ def build_model(parsed: Mapping[str, Any]) -> DependencyModel:
                 continue
             _annotate_reference_edge(add(token.name, node, "logicsrc", js_trim(source["logic"]), False), tokens, index, event_ids, smart)
 
-    out: Dict[str, List[Edge]] = {}
-    inn: Dict[str, List[Edge]] = {}
+    out: dict[str, list[Edge]] = {}
+    inn: dict[str, list[Edge]] = {}
     for variable in [*by_var, *ghosts, *form_nodes, *logic_nodes]:
         out[variable] = []
         inn[variable] = []
@@ -282,16 +283,16 @@ def build_model(parsed: Mapping[str, Any]) -> DependencyModel:
     )
 
 
-def strongly_connected_components(adjacency: Mapping[str, Sequence[str]]) -> List[List[str]]:
+def strongly_connected_components(adjacency: Mapping[str, Sequence[str]]) -> list[list[str]]:
     """Tarjan's algorithm without recursion. Visits roots in the order of ``adjacency`` and neighbours in list order, and emits
     components in the same order (and with the same member order) as the recursive version in ``graph.ts``: a component
     is emitted after every component reachable from it."""
     counter = 0
-    index: Dict[str, int] = {}
-    low: Dict[str, int] = {}
-    on_stack: Set[str] = set()
-    stack: List[str] = []
-    components: List[List[str]] = []
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on_stack: set[str] = set()
+    stack: list[str] = []
+    components: list[list[str]] = []
     for root in adjacency:
         if root in index:
             continue
@@ -299,7 +300,7 @@ def strongly_connected_components(adjacency: Mapping[str, Sequence[str]]) -> Lis
         counter += 1
         stack.append(root)
         on_stack.add(root)
-        work: List[Tuple[str, int]] = [(root, 0)]  # (node, position of the next neighbour to look at)
+        work: list[tuple[str, int]] = [(root, 0)]  # (node, position of the next neighbour to look at)
         while work:
             node, position = work.pop()
             neighbours = adjacency.get(node, ())
@@ -320,7 +321,7 @@ def strongly_connected_components(adjacency: Mapping[str, Sequence[str]]) -> Lis
                 parent = work[-1][0]
                 low[parent] = min(low[parent], low[node])
             if low[node] == index[node]:
-                component: List[str] = []
+                component: list[str] = []
                 while True:
                     member = stack.pop()
                     on_stack.discard(member)
@@ -340,12 +341,12 @@ def analyse(model: DependencyModel) -> Analysis:
     # strongly connected groups over the logic edges
     adjacency = {variable: [edge.to for edge in edges if edge.type in LOGIC_TYPES] for variable, edges in out.items()}
     components = strongly_connected_components(adjacency)
-    cycles: List[List[str]] = []
+    cycles: list[list[str]] = []
     for component in components:
         if len(component) > 1:
             component.reverse()  # in place, as TS does: the members are read in this order from here on
             cycles.append(list(component))
-    component_of: Dict[str, int] = {}
+    component_of: dict[str, int] = {}
     for number, component in enumerate(components):
         for member in component:
             component_of[member] = number
@@ -353,7 +354,7 @@ def analyse(model: DependencyModel) -> Analysis:
     # longest dependency chain over the condensed graph. Tarjan emits a component after everything reachable from it, so
     # every successor has a smaller number and one pass in order sees each depth before it is needed.
     depth = [0] * len(components)
-    next_component: Dict[int, int] = {}
+    next_component: dict[int, int] = {}
     for number, component in enumerate(components):
         best = 0
         for member in component:
@@ -371,14 +372,14 @@ def analyse(model: DependencyModel) -> Analysis:
             chain_start = number
     chain_length = {member: depth[number] for member, number in component_of.items()}
     # each step is one field, or the members of a circular group that the chain passes through
-    longest_chain: List[List[str]] = []
-    current: Optional[int] = chain_start
+    longest_chain: list[list[str]] = []
+    current: int | None = chain_start
     while current is not None and current >= 0:
         group = components[current]
         longest_chain.append(list(reversed(group)) if len(group) > 1 else list(group))
         current = next_component.get(current)
 
-    degree: Dict[str, Tuple[int, int]] = {}
+    degree: dict[str, tuple[int, int]] = {}
     for variable in variables:
         degree[variable] = (
             sum(1 for edge in inn.get(variable, []) if edge.type != "logicsrc"),
@@ -404,7 +405,7 @@ def analyse(model: DependencyModel) -> Analysis:
     return Analysis(degree, isolated, hubs, heavy, cycles, max_chain, longest_chain, chain_length, missing, cross_form, forward, out, inn)
 
 
-def model_to_dict(model: DependencyModel) -> Dict[str, Any]:
+def model_to_dict(model: DependencyModel) -> dict[str, Any]:
     """The model as JSON, shaped like the TypeScript ``Model`` with its maps as objects and its edge lists as indexes into ``edges``."""
     position = {id(edge): index for index, edge in enumerate(model.edges)}
     analysis = model.analysis
