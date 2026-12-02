@@ -3,6 +3,7 @@ these pin behaviour on small projects that can be read, and that the answers are
 
 import json
 import unittest
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 from redcap_display.engine import Engine
@@ -63,7 +64,7 @@ class Views(unittest.TestCase):
         ]))
 
     def view(self, **filter_):
-        return build_view(self.model, ViewOptions(filter_))
+        return build_view(self.model, ViewOptions.from_json(filter_))
 
     def test_field_view_is_plain_json_with_every_field(self):
         view = self.view(level="field")
@@ -109,7 +110,7 @@ class Instances(unittest.TestCase):
 
     def test_neighbours_accept_instance_ids(self):
         model = build_model(self.parsed)
-        options = ViewOptions({"level": "form", "instances": True})
+        options = ViewOptions.from_json({"level": "form", "instances": True})
         self.assertEqual(neighbors(model, options, "f2", "up"), ["f1@e1"])
         self.assertEqual(neighbors(model, options, "f1@e1", "down"), ["f2"])
         self.assertEqual(neighbors(model, options, "f1@e2", "fdown"), neighbors(model, options, "f1", "fdown"))  # the form part of the id
@@ -229,7 +230,15 @@ class EngineHandlers(unittest.TestCase):
             self.engine.handle({"kind": "nonsense"})
 
     def test_the_default_depth_is_the_maximum(self):
-        self.assertEqual(ViewOptions({}).focus_depth, MAX_FOCUS_DEPTH)
+        self.assertEqual(ViewOptions.from_json({}).focus_depth, MAX_FOCUS_DEPTH)
+
+    def test_view_options_are_frozen_and_normalize_wire_sets(self):
+        options = ViewOptions.from_json({"types": ["calc"], "eventSet": ["e2", "e1"], "expandedEvents": ["e2", "e1", "e2"]})
+        self.assertEqual(options.types, frozenset({"calc"}))
+        self.assertEqual(options.event_set, frozenset({"e1", "e2"}))
+        self.assertEqual(options.expanded_events, ("e2", "e1"))
+        with self.assertRaises(FrozenInstanceError):
+            options.focus = "a"
 
 
 if __name__ == "__main__":

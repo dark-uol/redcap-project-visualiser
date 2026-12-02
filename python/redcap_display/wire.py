@@ -89,6 +89,17 @@ class LogicSourceJson(TypedDict):
     refs: list[str]
 
 
+class SmartDepJson(TypedDict):
+    type: DepType
+    smart: list[str]
+
+
+class SelfRefJson(TypedDict):
+    field: str
+    type: DepType
+    expr: str
+
+
 class ParsedOdmJson(TypedDict):
     projectName: str
     redcapVersion: str

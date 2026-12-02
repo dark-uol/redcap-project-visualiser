@@ -53,8 +53,8 @@ class Edges(unittest.TestCase):
     def test_status_fields_are_valid_references_but_never_ghosts(self):
         model = build_model(project([field("a", branching="[f2_complete] = 2")]))
         self.assertEqual(model.ghosts, {})
-        self.assertTrue(model.by_var["f2_complete"]["synthetic"])
-        self.assertEqual(model.by_var["f2_complete"]["label"], "Form status of “Form two”")
+        self.assertTrue(model.by_var["f2_complete"].synthetic)
+        self.assertEqual(model.by_var["f2_complete"].label, "Form status of “Form two”")
 
     def test_embeds_make_the_embedded_field_depend_on_the_host_and_scan_choice_labels(self):
         model = build_model(project([
@@ -69,7 +69,7 @@ class Edges(unittest.TestCase):
         model = build_model(project([field("host", label="{nowhere}")]))
         edge = edge_of(model, "host", "nowhere", "embedding")
         self.assertTrue(edge.missing)
-        self.assertEqual(model.ghosts["nowhere"]["form"], "(unknown)")
+        self.assertEqual(model.ghosts["nowhere"].form, "(unknown)")
         self.assertNotIn("host", model.ghosts)
 
     def test_an_undefined_reference_is_a_ghost_on_the_from_side(self):
@@ -157,9 +157,9 @@ class FormLogicAndLogicSources(unittest.TestCase):
             ])
         model = build_model(parsed)
         node = model.form_nodes["form:f2"]
-        self.assertEqual((node["logic"], node["logicEvents"]), (["[a] = 1", "[a] = 1"], [["e1_arm_1"], ["e2_arm_1"]]))
-        self.assertEqual(model.form_nodes["form:zz"]["label"], "zz")  # an unknown form is labelled by its id
-        self.assertEqual(model.form_nodes["form:f1"]["label"], "Form one")
+        self.assertEqual((node.logic, node.logic_events), (["[a] = 1", "[a] = 1"], [["e1_arm_1"], ["e2_arm_1"]]))
+        self.assertEqual(model.form_nodes["form:zz"].label, "zz")  # an unknown form is labelled by its id
+        self.assertEqual(model.form_nodes["form:f1"].label, "Form one")
         self.assertEqual(edge_of(model, "a", "form:f2", "formlogic").target_events, ["e1_arm_1", "e2_arm_1"])
         self.assertTrue(edge_of(model, "b", "form:f1", "formlogic").target_all_events)
 
@@ -185,7 +185,7 @@ class FormLogicAndLogicSources(unittest.TestCase):
         self.assertEqual(list(model.logic_nodes), ["logic:1"])
         self.assertEqual(model.ghosts, {})
         self.assertEqual([(e.from_, e.to, e.type) for e in model.edges], [("a", "logic:1", "logicsrc")])
-        self.assertEqual(model.logic_nodes["logic:1"]["form"], "(logic sources)")
+        self.assertEqual(model.logic_nodes["logic:1"].form, "(logic sources)")
 
 
 class Analysis(unittest.TestCase):
@@ -215,7 +215,7 @@ class Analysis(unittest.TestCase):
         from redcap_display.queries import Project, node_detail, ViewOptions
         project = Project(self.chain_project())
         project.view(None)
-        node_detail(project.model, "c", ViewOptions(None))
+        node_detail(project.model, "c", ViewOptions.from_json(None))
         self.assertIsNone(project.model._analysis)
         project.analysis()
         self.assertIsNotNone(project.model._analysis)

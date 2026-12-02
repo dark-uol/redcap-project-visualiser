@@ -33,7 +33,7 @@ from typing import Any, cast
 from collections.abc import Mapping, Sequence
 
 from .references import RefToken, extract_embeds, extract_refs, extract_smart, has_bracket_gap, js_trim
-from .wire import DepType, EdgeJson, ParsedOdmJson
+from .wire import DepType, EdgeJson, FieldJson, FormJson, ParsedOdmJson, SelfRefJson, SmartDepJson
 
 #: Dependency types whose edges take part in cycle and chain detection.
 LOGIC_TYPES: frozenset[DepType] = frozenset(["branching", "calc", "actiontag"])
@@ -93,18 +93,73 @@ class Analysis:
     inn: dict[str, list[Edge]]
 
 
+@dataclass(frozen=True, slots=True)
+class FieldNode:
+    variable: str
+    form: str
+    label: str
+    type: str
+    synthetic: bool
+    calc: str
+    annotation: str
+    branching: str
+    source: FieldJson
+
+    def to_json(self) -> FieldJson:
+        return self.source
+
+
+@dataclass(frozen=True, slots=True)
+class GhostNode:
+    variable: str
+    label: str
+    form: str
+
+    def to_json(self) -> dict[str, Any]:
+        return {"variable": self.variable, "type": "missing", "label": self.label, "form": self.form, "ghost": True}
+
+
+@dataclass(slots=True)
+class FormNode:
+    variable: str
+    label: str
+    form: str
+    logic: list[str]
+    logic_events: list[list[str]]
+
+    def to_json(self) -> dict[str, Any]:
+        return {"variable": self.variable, "type": "formnode", "label": self.label, "form": self.form, "formNode": True,
+                "logic": self.logic, "logicEvents": self.logic_events}
+
+
+@dataclass(frozen=True, slots=True)
+class LogicNode:
+    variable: str
+    label: str
+    form: str
+    kind: str
+    logic: str
+
+    def to_json(self) -> dict[str, Any]:
+        return {"variable": self.variable, "type": "logicnode", "label": self.label, "form": self.form, "logicNode": True,
+                "kind": self.kind, "logic": self.logic}
+
+
+type Node = FieldNode | GhostNode | FormNode | LogicNode
+
+
 @dataclass
 class DependencyModel:
     parsed: ParsedOdmJson
-    by_var: dict[str, dict[str, Any]]
-    ghosts: dict[str, dict[str, Any]]
-    form_nodes: dict[str, dict[str, Any]]
-    logic_nodes: dict[str, dict[str, Any]]
+    by_var: dict[str, FieldNode]
+    ghosts: dict[str, GhostNode]
+    form_nodes: dict[str, FormNode]
+    logic_nodes: dict[str, LogicNode]
     edges: list[Edge]
-    self_refs: list[dict[str, str]]
-    forms_by_id: dict[str, dict[str, Any]]
+    self_refs: list[SelfRefJson]
+    forms_by_id: dict[str, FormJson]
     #: Per field: the event/context smart variables its logic sources use (no ``[field]`` edge is drawn for these).
-    smart_deps: dict[str, list[dict[str, Any]]]
+    smart_deps: dict[str, list[SmartDepJson]]
     #: Edges leaving / entering each node id (every node kind), in edge order. Built at load: they are cheap and detail lookups need them.
     out: dict[str, list[Edge]] = dataclass_field(default_factory=dict)
     inn: dict[str, list[Edge]] = dataclass_field(default_factory=dict)
@@ -117,14 +172,14 @@ class DependencyModel:
             self._analysis = analyse(self)
         return self._analysis
 
-    def find_node(self, variable: str) -> dict[str, Any] | None:
+    def find_node(self, variable: str) -> Node | None:
         """The node behind an id, if the model knows it."""
         for nodes in (self.by_var, self.ghosts, self.form_nodes, self.logic_nodes):
             if variable in nodes:
                 return nodes[variable]
         return None
 
-    def node_info(self, variable: str) -> dict[str, Any]:
+    def node_info(self, variable: str) -> Node:
         node = self.find_node(variable)
         if node is None:
             raise KeyError(variable)
@@ -150,28 +205,32 @@ def _annotate_reference_edge(edge: Edge | None, tokens: list[RefToken], index: i
 
 def build_model(parsed: ParsedOdmJson) -> DependencyModel:
     """``buildModel``: the nodes, edges, self references and smart dependencies of the project, with the analysis."""
-    fields = cast(list[dict[str, Any]], list(parsed.get("fields") or []))
-    forms = cast(list[dict[str, Any]], list(parsed.get("forms") or []))
-    by_var: dict[str, dict[str, Any]] = {}
+    fields = parsed.get("fields") or []
+    forms = parsed.get("forms") or []
+    by_var: dict[str, FieldNode] = {}
     for item in fields:
-        by_var[item["variable"]] = item
-    ghosts: dict[str, dict[str, Any]] = {}
+        by_var[item["variable"]] = FieldNode(
+            variable=item["variable"], form=item["form"], label=item["label"], type=item["type"], synthetic=bool(item.get("synthetic")),
+            calc=item.get("calc", ""), annotation=item.get("annotation", ""), branching=item.get("branching", ""), source=item,
+        )
+    ghosts: dict[str, GhostNode] = {}
     edges: list[Edge] = []
-    edge_by_key: dict[tuple[str, str, str], Edge] = {}
-    self_refs: list[dict[str, str]] = []
+    edge_by_key: dict[tuple[str, str, DepType], Edge] = {}
+    self_refs: list[SelfRefJson] = []
     event_ids = {event["id"] for event in (parsed.get("events") or [])}
-    smart_deps: dict[str, list[dict[str, Any]]] = {}
+    smart_deps: dict[str, list[SmartDepJson]] = {}
 
     # <form>_complete status pseudo-fields are valid references but not ItemDefs
     for form in forms:
         variable = form["id"] + "_complete"
         if variable not in by_var:
-            by_var[variable] = {
+            source = cast(FieldJson, {
                 "variable": variable, "oid": variable, "type": "form_status", "label": "Form status of “" + str(form.get("label", "")) + "”",
                 "section": "", "note": "", "branching": "", "calc": "", "annotation": "", "required": False,
                 "choices": [{"code": "0", "label": "Incomplete"}, {"code": "1", "label": "Unverified"}, {"code": "2", "label": "Complete"}],
                 "form": form["id"], "synthetic": True,
-            }
+            })
+            by_var[variable] = FieldNode(variable, form["id"], source["label"], source["type"], True, "", "", "", source)
 
     def add(from_: str, to: str, type_: DepType, expr: str, cross: bool, check_side: str = "from") -> Edge | None:
         """Add a dependency ``from_`` -> ``to``. The end named by ``check_side`` (default ``from``, the referenced field for references)
@@ -179,7 +238,7 @@ def build_model(parsed: ParsedOdmJson) -> DependencyModel:
         undefined_end = to if check_side == "to" else from_
         missing = undefined_end not in by_var
         if missing and undefined_end not in ghosts:
-            ghosts[undefined_end] = {"variable": undefined_end, "type": "missing", "label": "not defined in this project", "form": UNKNOWN_FORM, "ghost": True}
+            ghosts[undefined_end] = GhostNode(undefined_end, "not defined in this project", UNKNOWN_FORM)
         if from_ == to:
             self_refs.append({"field": from_, "type": type_, "expr": expr})
             return None
@@ -225,7 +284,7 @@ def build_model(parsed: ParsedOdmJson) -> DependencyModel:
                     edge.cross = True
                 _annotate_reference_edge(edge, tokens, index, event_ids, smart)
 
-    form_nodes: dict[str, dict[str, Any]] = {}
+    form_nodes: dict[str, FormNode] = {}
     for rule in parsed.get("formLogic") or []:
         for form_id in rule["forms"]:
             node = "form:" + form_id
@@ -233,13 +292,12 @@ def build_model(parsed: ParsedOdmJson) -> DependencyModel:
             # one node per form, accumulating every display rule that applies to it
             form_node = form_nodes.get(node)
             if form_node is None:
-                form_node = {"variable": node, "type": "formnode", "label": form.get("label", "") if form is not None else form_id,
-                             "form": form_id, "formNode": True, "logic": [], "logicEvents": []}
+                form_node = FormNode(node, form.get("label", "") if form is not None else form_id, form_id, [], [])
                 form_nodes[node] = form_node
-            form_node["logic"].append(rule["logic"])
+            form_node.logic.append(rule["logic"])
             # REDCap unique event names this rule applies the form in (empty = all events)
             events_of_rule = [entry["event"] for entry in (rule.get("formEvents") or []) if entry["form"] == form_id]
-            form_node["logicEvents"].append(events_of_rule)
+            form_node.logic_events.append(events_of_rule)
             tokens = extract_refs(rule["logic"])
             smart = extract_smart(rule["logic"])
             for index, token in enumerate(tokens):
@@ -254,15 +312,14 @@ def build_model(parsed: ParsedOdmJson) -> DependencyModel:
                         edge.target_events = _unique((edge.target_events or []) + events_of_rule)
 
     # logic outside fields (alerts, survey queue, ...): one node each, fed by the existing fields it references
-    logic_nodes: dict[str, dict[str, Any]] = {}
+    logic_nodes: dict[str, LogicNode] = {}
     for source in parsed.get("logicSources") or []:
         node = "logic:" + source["id"]
         tokens = extract_refs(source["logic"])
         if not any(token.name in by_var for token in tokens):
             continue
         smart = extract_smart(source["logic"])
-        logic_nodes[node] = {"variable": node, "type": "logicnode", "label": source["label"], "form": LOGIC_FORM, "logicNode": True,
-                             "kind": source["kind"], "logic": source["logic"]}
+        logic_nodes[node] = LogicNode(node, source["label"], LOGIC_FORM, source["kind"], source["logic"])
         for index, token in enumerate(tokens):
             # event prefixes are unknown names, so they are skipped here as in the field loop; logic sources feed only from known fields
             if token.name not in by_var:
@@ -392,13 +449,13 @@ def analyse(model: DependencyModel) -> Analysis:
     missing = [edge for edge in model.edges if edge.missing]
     cross_form = [
         edge for edge in model.edges
-        if not edge.missing and edge.type != "logicsrc" and model.node_info(edge.from_).get("form") != model.node_info(edge.to).get("form")
+        if not edge.missing and edge.type != "logicsrc" and model.node_info(edge.from_).form != model.node_info(edge.to).form
     ]
     # forward references: a field depending on a field in a later position of the instrument order
     order = {variable: position for position, variable in enumerate(variables)}
     forward = []
     for edge in model.edges:
-        if edge.missing or edge.type != "branching" or model.by_var.get(edge.from_, {}).get("synthetic"):
+        if edge.missing or edge.type != "branching" or (model.by_var.get(edge.from_) is not None and model.by_var[edge.from_].synthetic):
             continue
         source, target = order.get(edge.from_), order.get(edge.to)
         if source is not None and target is not None and source > target:
@@ -412,9 +469,9 @@ def model_to_dict(model: DependencyModel) -> dict[str, Any]:
     analysis = model.analysis
     return {
         "edges": [edge.to_dict() for edge in model.edges],
-        "ghosts": list(model.ghosts.values()),
-        "formNodes": list(model.form_nodes.values()),
-        "logicNodes": list(model.logic_nodes.values()),
+        "ghosts": [node.to_json() for node in model.ghosts.values()],
+        "formNodes": [node.to_json() for node in model.form_nodes.values()],
+        "logicNodes": [node.to_json() for node in model.logic_nodes.values()],
         "selfRefs": model.self_refs,
         "smartDeps": model.smart_deps,
         "variables": list(model.by_var),
