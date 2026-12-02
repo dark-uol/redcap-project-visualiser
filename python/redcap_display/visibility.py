@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from functools import cached_property, lru_cache
 from dataclasses import dataclass, field as dataclass_field
-from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple, Union
 
 from .logic import calculation_refusal, references_unknown_event, LogicFieldRef, LogicLookup, PhpError, evaluate_calculation, evaluate_condition, evaluate_value, is_space, _piped_text_expression
 
@@ -623,15 +623,16 @@ def _form_used_in_event(model: Model, form_id: str, event: Optional[str]) -> boo
     return definition is None or form_id in definition.forms
 
 
-def _form_node_info(model: Model, node_id: str, context: Context, evaluate: Evaluate, cell: Optional[Cell] = None) -> VisibilityInfo:
+def _form_node_info(index: "_ModelIndex", node_id: str, context: Context, evaluate: Evaluate, cell: Optional[Cell] = None) -> VisibilityInfo:
+    model = index.model
     node = model.form_nodes.get(node_id)
     if node is None:
         return _shown()
     if not _form_used_in_event(model, node.form, context.event):
         return _not_in_event()
     applicable: List[str] = []
-    for index, logic in enumerate(node.logic):
-        events = node.logic_events[index] if index < len(node.logic_events) else []
+    for position, logic in enumerate(node.logic):
+        events = node.logic_events[position] if position < len(node.logic_events) else []
         if context.event is None or len(events) == 0 or context.event in events:
             applicable.append(logic)
     # no rule applies in this event: the form is not restricted
@@ -639,7 +640,7 @@ def _form_node_info(model: Model, node_id: str, context: Context, evaluate: Eval
         return _shown()
     # REDCap keeps a form available once it has data (its status is not blank), whatever the rules say (the project default)
     if context.complete and context.fdl_keep_filled:
-        form_variables = {name for name, item in model.fields.items() if item.form == node.form}  # includes <form>_complete
+        form_variables = index.form_variables.get(node.form, set())  # includes <form>_complete
         if cell is None:
             row = context.values.get(context.event if context.event is not None else ANY_EVENT, {})
         else:
@@ -972,9 +973,107 @@ def top_level_default(annotation: str) -> Optional[str]:
     return None
 
 
-def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "_Evaluator":
+_INSTANCE_OFFSETS = {"current-instance": 0, "previous-instance": -1, "next-instance": 1}
 
-    def resolve_instance(ref: LogicFieldRef, field: FieldInfo, target: Optional[str], numbered: Dict[int, Any], cell: Optional[Cell]) -> int:
+
+class _ModelIndex:
+    """What the model alone decides, worked out once for an evaluation: the sets the piping reads, and the form of each field."""
+
+    def __init__(self, model: Model) -> None:
+        self.model = model
+        self.checkbox_names = frozenset(name for name, info in model.fields.items() if info.type == "checkbox")
+        self.piping_events = model.events_or_classic()
+        self.known_event_ids = frozenset(item.id for item in self.piping_events)
+        self.choice_labels = _choice_labels(model)
+        self.field_names = frozenset(model.fields)
+        self.has_repeating_event = any(definition.repeating for definition in model.events)
+        self.form_of_field = {name: info.form for name, info in model.fields.items()}
+        self.all_forms = frozenset(self.form_of_field.values())
+        variables: Dict[str, Set[str]] = {}
+        for name, info in model.fields.items():
+            variables.setdefault(info.form, set()).add(name)
+        self.form_variables = variables  # includes <form>_complete
+
+
+class _Tracking:
+    """A lookup that reads in ``base``, and the inputs it found not to be known."""
+
+    def __init__(self, evaluator: "_Evaluator", cell: Optional[Cell], base: Optional[str], form: Optional[str] = None) -> None:
+        self.evaluator = evaluator
+        self.cell = cell
+        self.base = base
+        self.form = form
+        self.recorded: List[MissingInput] = []
+        #: Reading for ``@DEFAULT``/``@SETVALUE`` text (REDCap's piping), not for logic: a repeating field written with no instance, outside any
+        #: instance, means its first one there.
+        self.piping = False
+
+    def replaced_by_blank_literal(self, ref: LogicFieldRef) -> bool:
+        """``[x][current-instance]`` in a longitudinal project with nothing repeating: REDCap's piping puts a literal '' in its place (see ``complete_read``)."""
+        return _pipes_blank_literal(self.evaluator.model, self.evaluator.context, ref)
+
+    def chk_null(self, ref: LogicFieldRef) -> bool:
+        if self.replaced_by_blank_literal(ref):
+            return False   # not read from a field
+        model = self.evaluator.model
+        return wraps_in_chk_null(model.fields.get(ref.name), bool(ref.code), model.missing_codes)
+
+    def missing_codes(self) -> Set[str]:
+        return self.evaluator.model.missing_codes
+
+    def field(self, ref: LogicFieldRef) -> Optional[str]:
+        read = self.evaluator.lookup_field(ref, self.cell, self.base, self.piping)
+        if read.value is None:
+            # nobody sets a calculation: report the inputs that decide it, and the field itself only when they are not known
+            if read.deciding:
+                self.recorded.extend(read.deciding)
+            else:
+                self.recorded.append(MissingInput(ref.name, target_event(ref, self.base), read.instance))
+        return read.value
+
+    def smart(self, name: str) -> Optional[str]:
+        value = self.evaluator.lookup_smart(name, self.cell, self.form)
+        if value is None:
+            self.recorded.append(MissingInput(smart_key(name), None))
+        return value
+
+    def today(self) -> Optional[str]:
+        return self.evaluator.context.today
+
+    def now(self) -> Optional[str]:
+        return self.evaluator.context.now
+
+    def date_order(self, ref: LogicFieldRef) -> str:
+        """'dmy', 'mdy' or 'ymd' from the referenced field's validation suffix; '' when unknown."""
+        field = self.evaluator.model.fields.get(ref.name)
+        suffix = (field.validation if field is not None else "") or ""
+        order = suffix.rsplit("_", 1)[-1]
+        return order if suffix.startswith("date") and order in ("dmy", "mdy", "ymd") else ""
+
+
+class _Evaluator:
+    """Evaluates logic and works out derived values for one model and context, given the cells treated as blank."""
+
+    def __init__(self, index: _ModelIndex, context: Context, blank_cells: BlankCells) -> None:
+        self.index = index
+        self.model = index.model
+        self.context = context
+        self.blank_cells = blank_cells
+        self.checkbox_names = index.checkbox_names
+        self.piping_events = index.piping_events
+        self.known_event_ids = index.known_event_ids
+        self.choice_labels = index.choice_labels
+        self.field_names = index.field_names
+        self.derive = context.derive
+        self.viewed_event = self.model.viewed_event(context.event)
+        self.declined: Dict[str, str] = {}
+        self.derivations: Dict[Tuple[str, Optional[str]], _Read] = {}
+        self.in_progress: Set[Tuple[str, Optional[str]]] = set()
+        #: The fields ``LogicTester`` hands ``Records::getData`` for the logic being evaluated (None: no one logic, the whole record is read).
+        self.fetched_fields: Optional[Set[str]] = None
+
+
+    def resolve_instance(self, ref: LogicFieldRef, field: FieldInfo, target: Optional[str], numbered: Dict[int, Any], cell: Optional[Cell]) -> int:
         """The instance number a reference to a field of a repeating form means.
 
         Unqualified, or ``current-instance``: the instance being evaluated when the reference is in the same form (or in the same
@@ -982,8 +1081,8 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
         ``next-instance`` are that number less or plus one; ``first-instance`` and ``last-instance`` are the lowest and highest
         that exist; a number means that instance. These are assumptions about REDCap, not yet checked against its behaviour.
         """
-        event = model.event(target)
-        shares_numbering = cell is not None and target == context.event and (cell.form == field.form or (event is not None and event.repeating))
+        event = self.model.event(target)
+        shares_numbering = cell is not None and target == self.context.event and (cell.form == field.form or (event is not None and event.repeating))
         current = cell.instance if cell is not None and shares_numbering else min(numbered)
         instance_spec = ref.instance
         if instance_spec == "first-instance":
@@ -998,13 +1097,8 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
             return int(instance_spec)
         return current
 
-    checkbox_names = frozenset(name for name, info in model.fields.items() if info.type == "checkbox")
-    piping_events = model.events_or_classic()
-    known_event_ids = frozenset(item.id for item in piping_events)
-    choice_labels = _choice_labels(model)
-    field_names = frozenset(model.fields)
 
-    def piped_expression(text: str, event: Optional[str], form: Optional[str] = None) -> str:
+    def piped_expression(self, text: str, event: Optional[str], form: Optional[str] = None) -> str:
         """``text`` (``@DEFAULT``/``@SETVALUE`` text with ``[field]`` references in it) as an expression that builds it, as REDCap's piping reads
         each reference in ``event``: ``[field][2]`` and ``[event][field][first-instance]`` name an instance (``_piped_text_expression`` knows
         no instances), ``[event-name][field]`` and its neighbours name the event they mean, ``[field:label]`` is the label ``[field]`` already
@@ -1012,7 +1106,7 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
         def literal(segment: str) -> str:
             return '"' + segment.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
-        viewed = model.viewed_event(event)
+        viewed = self.model.viewed_event(event)
 
         def rewrite(run_text: str, tokens: List[str]) -> Optional[List[str]]:
             """The pieces for the one reference ``run_text`` when it needs more than plain piping, else None (the scanner pipes it as it is)."""
@@ -1021,17 +1115,17 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
                 # Piping.php 1428-1450, stand-alone: the highest saved instance of the form plus one (1 + 1 when none is saved) where the form (or its event)
                 # repeats, else nothing
                 new_event = viewed.id if viewed is not None else event
-                return [literal(str(max(saved_numbers(form, new_event), default=1) + 1) if model.repeats(form, new_event) else "")]
+                return [literal(str(max(self.saved_numbers(form, new_event), default=1) + 1) if self.model.repeats(form, new_event) else "")]
             instance = tokens[-1] if len(tokens) >= 2 and _INSTANCE_TOKEN.fullmatch(tokens[-1]) else None
             # ``[field][new-instance]``: a field REDCap knows takes the instance after the highest saved one where its form repeats (decided below)
-            new_instance = len(tokens) >= 2 and tokens[-1] == "new-instance" and re.split(r"[(:]", tokens[-2])[0] in model.fields
+            new_instance = len(tokens) >= 2 and tokens[-1] == "new-instance" and re.split(r"[(:]", tokens[-2])[0] in self.model.fields
             base = tokens[:-1] if instance is not None or new_instance else tokens
             # ``[field:label][2]``: Piping.php 2708 reads the instance after the whole ``field:label`` token, so the label is asked of that instance
             if base and re.fullmatch(r"[a-z][a-z0-9_]*(?:\([^()]*\))?:label", base[-1]):
                 base[-1] = base[-1][: -len(":label")]
                 changed = True
             if len(base) == 2 and (base[0] == "event-name" or base[0] in _EVENT_NEIGHBOUR_NAMES) and viewed is not None:
-                chosen = viewed if base[0] == "event-name" else neighbour_event(model, viewed, base[0])
+                chosen = viewed if base[0] == "event-name" else neighbour_event(self.model, viewed, base[0])
                 base = ["unsupported_event" if chosen is None else chosen.id, base[1]]
                 changed = True
             suffix = ""
@@ -1040,21 +1134,21 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
                 # form (or its event) repeats, else nothing: ``[field][]`` is what is left, and the piping that follows (Piping.php 2708) reads
                 # ``[field]`` and leaves the empty brackets as text
                 new_event = base[0] if len(base) == 2 else (viewed.id if viewed is not None else event)
-                if len(base) == 2 and new_event not in known_event_ids and new_event != "unsupported_event":
-                    new_event = piping_events[0].id
-                new_form = model.fields[re.split(r"[(:]", base[-1])[0]].form
-                if new_event != "unsupported_event" and model.repeats(new_form, new_event):
-                    instance = str(max(saved_numbers(new_form, new_event), default=1) + 1)
+                if len(base) == 2 and new_event not in self.known_event_ids and new_event != "unsupported_event":
+                    new_event = self.piping_events[0].id
+                new_form = self.model.fields[re.split(r"[(:]", base[-1])[0]].form
+                if new_event != "unsupported_event" and self.model.repeats(new_form, new_event):
+                    instance = str(max(self.saved_numbers(new_form, new_event), default=1) + 1)
                 else:
                     suffix = literal("[]")
                 changed = True
             if instance is None and not changed:
                 return None
             written = "".join("[%s]" % token for token in base)
-            if instance is not None and len(base) == 2 and base[0] not in known_event_ids and base[0] != "unsupported_event":
-                base[0] = piping_events[0].id   # an event the project does not have means its first
+            if instance is not None and len(base) == 2 and base[0] not in self.known_event_ids and base[0] != "unsupported_event":
+                base[0] = self.piping_events[0].id   # an event the project does not have means its first
                 written = "".join("[%s]" % token for token in base)
-            piece = _piped_text_expression(written, known_event_ids, checkbox_names, field_names, model.missing_labels, choice_labels, piping_events[0].id)[len("concat(") : -1]
+            piece = _piped_text_expression(written, self.known_event_ids, self.checkbox_names, self.field_names, self.model.missing_labels, self.choice_labels, self.piping_events[0].id)[len("concat(") : -1]
             if instance is None:
                 return [piece] + ([suffix] if suffix else [])
             if re.fullmatch(r'"(?:[^"\\]|\\.)*"', piece):
@@ -1062,178 +1156,172 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
             name = base[-1].split("(")[0].split(":")[0]
             return [re.sub(r"(\[%s(?:\([^()\]]*\))?\])" % re.escape(name), lambda found: found.group(1) + "[%s]" % instance, piece)]
 
-        return _piped_text_expression(text, known_event_ids, checkbox_names, field_names, model.missing_labels, choice_labels, piping_events[0].id, rewrite)
+        return _piped_text_expression(text, self.known_event_ids, self.checkbox_names, self.field_names, self.model.missing_labels, self.choice_labels, self.piping_events[0].id, rewrite)
 
-    def piped_value(text: str, cell: Optional[Cell], event: Optional[str], form: Optional[str]) -> Tuple[Optional[str], List[MissingInput]]:
+    def piped_value(self, text: str, cell: Optional[Cell], event: Optional[str], form: Optional[str]) -> Tuple[Optional[str], List[MissingInput]]:
         """What REDCap's drawn form puts in a field for the text of ``@DEFAULT``/``@SETVALUE`` (line breaks made real), or None when an input is not
         known, with those inputs."""
-        tracking = _Tracking(cell, event, form)
+        tracking = _Tracking(self, cell, event, form)
         tracking.piping = True
-        value, _unsupported = evaluate_value(piped_expression(text, event, form), tracking)
+        value, _unsupported = evaluate_value(self.piped_expression(text, event, form), tracking)
         return (None if value is None else break_tags_to_newlines(value)), tracking.recorded
 
-    def saved_numbers(form: str, event: Optional[str]) -> Set[int]:
+    def saved_numbers(self, form: str, event: Optional[str]) -> Set[int]:
         """The instance numbers saved for a form; in a repeating event, those saved for any form of the event (they share their numbers)."""
-        numbers = set(context.instances_of(event, form) or {})
-        definition = model.event(event)
+        numbers = set(self.context.instances_of(event, form) or {})
+        definition = self.model.event(event)
         if definition is not None and definition.repeating:
             for other in definition.forms:
-                numbers |= set(context.instances_of(event, other) or {})
+                numbers |= set(self.context.instances_of(event, other) or {})
         return numbers
 
-    def instance_numbers(form: str, event: Optional[str]) -> List[int]:
+    def instance_numbers(self, form: str, event: Optional[str]) -> List[int]:
         """The instances to work out for a repeating form: those saved for it; in a repeating event, those saved for any form of the event
         (they share their numbers); an instance 1 always exists."""
-        return sorted(saved_numbers(form, event)) or [1]
+        return sorted(self.saved_numbers(form, event)) or [1]
 
-    def instance_has_data(form: str, event: Optional[str], number: int) -> bool:
+    def instance_has_data(self, form: str, event: Optional[str], number: int) -> bool:
         """``Records::formHasData`` for one instance of a repeating form (or event).
 
         Saving an instance of a repeating form writes its form status as ``0`` when none was given (``Records::saveData``, Records.php 7205-7240), and a form
         status counts as data, so an instance holding any value (a plain text field included) has data."""
-        stored = (context.instances_of(event, form) or {}).get(number, {})
+        stored = (self.context.instances_of(event, form) or {}).get(number, {})
         for name, value in stored.items():
-            info = model.fields.get(name)
-            if info is None or info.form != form or name == model.primary_key or value in ("", [], None) or calculation_of(info) is not None:
+            info = self.model.fields.get(name)
+            if info is None or info.form != form or name == self.model.primary_key or value in ("", [], None) or calculation_of(info) is not None:
                 continue
             return True
         return False
 
-    def form_has_data(form: str, event: Optional[str]) -> bool:
+    def form_has_data(self, form: str, event: Optional[str]) -> bool:
         """``Records::formHasData``: any stored value in the form (its status included) other than a calculation or the record id."""
-        stored = context.values.get(event if event is not None else ANY_EVENT, {})
+        stored = self.context.values.get(event if event is not None else ANY_EVENT, {})
         for name, value in stored.items():
-            info = model.fields.get(name)
-            if info is None or info.form != form or name == model.primary_key or value in ("", [], None):
+            info = self.model.fields.get(name)
+            if info is None or info.form != form or name == self.model.primary_key or value in ("", [], None):
                 continue
             if not counts_as_form_data(info):
                 continue
             return True
         return False
 
-    def event_has_saved_data(event: Optional[str]) -> bool:
+    def event_has_saved_data(self, event: Optional[str]) -> bool:
         """Whether REDCap's calculation (``Calculate::calculateMultipleFields``) works in ``event`` for this record: a longitudinal project's
         calculations are made only in events where the record has saved data (Calculate.php 173-188 collect them with ``returnEmptyEvents`` false,
         262 and 362-374 skip every other event; the vectors confirm it row by row). The record id counts as data (REDCap stores it in the first event of
         the record's arm), so pass it in ``values``. A project without events always calculates."""
-        if not model.events:
+        if not self.model.events:
             return True
         key = ANY_EVENT if event is None else event
-        for source in (context.values.get(key, {}), context.values.get(ANY_EVENT, {})):
-            if any(name in model.fields and value not in ("", [], None) for name, value in source.items()):
+        for source in (self.context.values.get(key, {}), self.context.values.get(ANY_EVENT, {})):
+            if any(name in self.model.fields and value not in ("", [], None) for name, value in source.items()):
                 return True
-        for (instance_event, _form), numbered in context.numbered_instances.items():
+        for (instance_event, _form), numbered in self.context.numbered_instances.items():
             if instance_event in (key, ANY_EVENT) and any(
-                    name in model.fields and value not in ("", [], None) for row in numbered.values() for name, value in row.items()):
+                    name in self.model.fields and value not in ("", [], None) for row in numbered.values() for name, value in row.items()):
                 return True
         return False
 
-    def resolved_annotation(field: FieldInfo, cell: Optional[Cell], target: Optional[str]) -> Tuple[Optional[str], List[MissingInput]]:
+    def resolved_annotation(self, field: FieldInfo, cell: Optional[Cell], target: Optional[str]) -> Tuple[Optional[str], List[MissingInput]]:
         """A field's annotation once its ``@IF`` tags are resolved with the field's form and the instance ``cell``, as REDCap's form does first
         (``resolve_conditionals``). None (with the missing inputs) when a condition that matters is unknown, or the field is read in an event other
         than the viewed one, whose page REDCap would have drawn with its own record and instance."""
         annotation = field.annotation or ""
         if _IF_TAG.search(annotation) is None:
             return annotation, []
-        if target is not None and target != context.event:
+        if target is not None and target != self.context.event:
             return None, []
-        return resolve_conditionals(annotation, evaluate, cell, field.form)
+        return resolve_conditionals(annotation, self.evaluate, cell, field.form)
 
-    def value_tags(field: FieldInfo, cell: Optional[Cell], target: Optional[str]) -> Tuple[Optional[str], Optional[str], bool, List[MissingInput]]:
+    def value_tags(self, field: FieldInfo, cell: Optional[Cell], target: Optional[str]) -> Tuple[Optional[str], Optional[str], bool, List[MissingInput]]:
         """``(@SETVALUE/@PREFILL text, @DEFAULT text, decided, missing inputs)`` of a field's annotation once its ``@IF`` is resolved (``resolved_annotation``).
         Not decided: a condition that matters is unknown (or the field is read in an event other than the viewed one)."""
-        annotation, missing = resolved_annotation(field, cell, target)
+        annotation, missing = self.resolved_annotation(field, cell, target)
         if annotation is None:
             return None, None, False, missing
         return top_level_setvalue(annotation), top_level_default(annotation), True, []
 
-    def clock_fill_of(field: FieldInfo, cell: Optional[Cell], target: Optional[str]) -> Optional[str]:
+    def clock_fill_of(self, field: FieldInfo, cell: Optional[Cell], target: Optional[str]) -> Optional[str]:
         """What the page puts in the blank ``@NOW``/``@TODAY`` field (``clock_fill``) once its ``@IF`` is resolved: the clock tag survives only in the branch the
         condition picks (checked against REDCap's own resolved tags, ``tg116``, ``tg117`` in ``redcap_action_tag_vectors.json``). None when it is not decided."""
-        annotation, _missing = resolved_annotation(field, cell, target)
-        return None if annotation is None else clock_fill(annotation, field.validation, context.today, context.now)
+        annotation, _missing = self.resolved_annotation(field, cell, target)
+        return None if annotation is None else clock_fill(annotation, field.validation, self.context.today, self.context.now)
 
-    derive = context.derive
-    declined: Dict[str, str] = {}
-    derivations: Dict[Tuple[str, Optional[str]], _Read] = {}
-    in_progress: Set[Tuple[str, Optional[str]]] = set()
 
-    def derived_read(field: FieldInfo, target: Optional[str]) -> _Read:
+    def derived_read(self, field: FieldInfo, target: Optional[str]) -> _Read:
         """The value of a calculated field, or of a field with a ``@DEFAULT``, from the inputs it reads (in the event it is read in)."""
         key = (field.variable, target)
-        known = derivations.get(key)
+        known = self.derivations.get(key)
         if known is not None:
             return known
-        if key in in_progress:
+        if key in self.in_progress:
             return _Read(None, None, [])  # a calculation that depends on itself cannot be decided
         calculation = calculation_of(field)
-        setvalue, default_text, decided, unresolved = value_tags(field, None, target) if calculation is None else (None, None, True, [])
+        setvalue, default_text, decided, unresolved = self.value_tags(field, None, target) if calculation is None else (None, None, True, [])
         if not decided:
             return _Read(None, None, _unique_inputs(unresolved))  # an @IF whose condition is unknown: whichever tag it picks is unknown
         fallback = setvalue if setvalue is not None else default_text
-        if setvalue is None and fallback is not None and context.complete and form_has_data(field.form, target):
+        if setvalue is None and fallback is not None and self.context.complete and self.form_has_data(field.form, target):
             fallback = None  # @DEFAULT only fills a form that has not been saved (the record exists, so it is judged by the data)
         if calculation is None and fallback is None:
-            return _Read(clock_fill_of(field, None, target))  # a blank @NOW/@TODAY field holds the injected clock, as derived_values shows
-        in_progress.add(key)
+            return _Read(self.clock_fill_of(field, None, target))  # a blank @NOW/@TODAY field holds the injected clock, as derived_values shows
+        self.in_progress.add(key)
         if calculation is None:
-            value, recorded = piped_value(fallback or "", None, target, field.form)
+            value, recorded = self.piped_value(fallback or "", None, target, field.form)
         else:
-            tracking = _Tracking(None, target, field.form)
-            value, unsupported = evaluate_calculated(calculation, tracking, known_event_ids)
+            tracking = _Tracking(self, None, target, field.form)
+            value, unsupported = evaluate_calculated(calculation, tracking, self.known_event_ids)
             recorded = tracking.recorded
             if calculation[0] == "calcdate" and value == "NAN":
                 value = ""  # a date that cannot be worked out is blank
-        in_progress.discard(key)
+        self.in_progress.discard(key)
         read = _Read(value) if value is not None else _Read(None, None, _unique_inputs(recorded), _decline_reason(unsupported) if calculation is not None else None)
-        derivations[key] = read
+        self.derivations[key] = read
         return read
 
-    #: The fields ``LogicTester`` hands ``Records::getData`` for the logic being evaluated (None: no one logic, the whole record is read).
-    fetched_fields: List[Optional[Set[str]]] = [None]
 
-    def has_repeated_instances() -> bool:
+    def has_repeated_instances(self) -> bool:
         """``$hasRepeatedInstances`` of ``Records::getData`` (Records.php 2500, 2573, 2936, 2947): the blank instance 1 of a repeating form is added only when the
         project is longitudinal with a repeating event (set before any row is read), or a row of a repeating form or event was read for the record.
 
         Only the rows of the fetched fields are read: ``LogicTester`` (LogicTester.php 85-118) asks for the fields the logic names, and the form status of each
         that is on a repeating instrument. Saving an instance writes its form status (Records.php 7205-7240), so a form with a saved instance has rows for
         its status. With no one logic (a calculation, piped text) every field counts."""
-        if any(definition.repeating for definition in model.events):
+        if self.index.has_repeating_event:
             return True
-        scope = fetched_fields[0]
-        forms = {info.form for name, info in model.fields.items() if scope is None or name in scope}
-        for event_forms in context.instances.values():
+        scope = self.fetched_fields
+        forms = self.index.all_forms if scope is None else {self.index.form_of_field[name] for name in scope if name in self.index.form_of_field}
+        for event_forms in self.context.instances.values():
             for form, instances in event_forms.items():
-                if form in forms and any(value not in (None, "", []) and name in model.fields for row in instances.values() for name, value in row.items()):
+                if form in forms and any(value not in (None, "", []) and name in self.model.fields for row in instances.values() for name, value in row.items()):
                     return True
         return False
 
-    def complete_read(ref: LogicFieldRef, cell: Optional[Cell], base: Optional[str], piping: bool = False) -> _Read:
+    def complete_read(self, ref: LogicFieldRef, cell: Optional[Cell], base: Optional[str], piping: bool = False) -> _Read:
         """Read a reference the way REDCap's server does (``LogicTester::buildLogicArgs`` over what ``Records::getData`` returns).
 
         A plain row per event (blank for a value nobody stored, ``0`` for an unchecked box of a form the event uses); a row per instance of
         a repeating form or event; an event with no data at all has a plain row of blanks, while an event holding only instances has
         none. A reference to something REDCap cannot find (no plain row, no such instance) makes the whole logic ``false``."""
-        field = model.fields.get(ref.name)
+        field = self.model.fields.get(ref.name)
         if field is None:
             return _Read(None)
         target = target_event(ref, base)
         key = ANY_EVENT if target is None else target
-        definition = model.event(target)
+        definition = self.model.event(target)
         is_box = field.type == "checkbox"
         if ref.code and is_box and field.choices and ref.code not in field.choices:
             raise PhpError("missing checkbox choice")
-        if _pipes_blank_literal(model, context, ref):
+        if _pipes_blank_literal(self.model, self.context, ref):
             # a longitudinal project with nothing repeating: ``Piping::pipeSpecialTags`` does not strip ``[current-instance]`` (it only reads it relative to a
             # repeating instance, Piping.php 675-683, 1455-1478) but pipes nothing in its place, a literal '' (checked, redcap_norepeat_vectors.json)
             return _Read("", None)
         repeating_event = definition is not None and definition.repeating
-        form_repeats = model.repeats(field.form, target) and not repeating_event
+        form_repeats = self.model.repeats(field.form, target) and not repeating_event
         repeats_here = (repeating_event and definition is not None and field.form in definition.forms) or form_repeats
-        own = (context.instances_of(target, field.form) or {}) if repeats_here else {}
+        own = (self.context.instances_of(target, field.form) or {}) if repeats_here else {}
         # getData always has an instance 1 of a repeating form or event, blank when nothing was saved there
-        existing = sorted(set(own) | ({number for form in definition.forms for number in (context.instances_of(target, form) or {})} if repeating_event and definition else set()))
+        existing = sorted(set(own) | ({number for form in definition.forms for number in (self.context.instances_of(target, form) or {})} if repeating_event and definition else set()))
         # logicAppendCurrentInstance: inside an instance, every reference to a repeating field means that instance
         instance_spec = ref.instance
         current_number = cell.instance if cell is not None else None
@@ -1263,9 +1351,9 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
             row = own.get(number, {})
             value = row.get(ref.name)
             if field.type == "form_status" and value in (None, "", []) and any(
-                    item not in (None, "", []) and model.fields[name].form == field.form for name, item in row.items() if name in model.fields):
+                    item not in (None, "", []) and self.model.fields[name].form == field.form for name, item in row.items() if name in self.model.fields):
                 value = "0"   # saving an instance gives its form a status of 0 (incomplete) when none was set
-            if number not in own and number not in existing and not has_repeated_instances():
+            if number not in own and number not in existing and not self.has_repeated_instances():
                 return _Read("", number)   # no placeholder instance 1: ``Records::getData`` adds one only when ``$hasRepeatedInstances`` (see ``has_repeated_instances``)
             if is_box:
                 chosen = _checked_codes(value)
@@ -1273,7 +1361,7 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
             return _Read("" if value is None else _joined(value), number)
         if repeating_event:
             raise PhpError("a repeating event has no plain row")
-        value = context.values.get(key, {}).get(ref.name)
+        value = self.context.values.get(key, {}).get(ref.name)
         if is_box:
             chosen = _checked_codes(value)
             in_event = definition is None or field.form in definition.forms
@@ -1282,46 +1370,46 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
             return _Read(("1" if ref.code in chosen else "0") if ref.code else ",".join(chosen), None)
         return _Read("" if value is None or form_repeats else _joined(value), None)
 
-    def lookup_field(ref: LogicFieldRef, cell: Optional[Cell], base: Optional[str], piping: bool = False) -> _Read:
+    def lookup_field(self, ref: LogicFieldRef, cell: Optional[Cell], base: Optional[str], piping: bool = False) -> _Read:
         """The value of a reference (value None: unknown) and the instance it was read from (None: not an instance of a repeating form).
 
         ``base`` is the event an unprefixed reference means: the viewed event, or, inside a derived field, the event that field is read in.
         """
-        if context.complete:
-            return complete_read(ref, cell, base, piping)
+        if self.context.complete:
+            return self.complete_read(ref, cell, base, piping)
         target = target_event(ref, base)
-        field = model.fields.get(ref.name)
+        field = self.model.fields.get(ref.name)
         is_checkbox = field is not None and field.type == "checkbox"
         blank = "0" if is_checkbox and ref.code else ""
         # REDCap reads a field from an event it is not collected in as blank
         if target is not None and field is not None:
-            definition = model.event(target)
+            definition = self.model.event(target)
             if definition is not None and field.form not in definition.forms:
                 return _Read(blank)
-        repeats = field is not None and model.repeats(field.form, target)
-        numbered = context.instances_of(target, field.form) if field is not None and repeats else None
+        repeats = field is not None and self.model.repeats(field.form, target)
+        numbered = self.context.instances_of(target, field.form) if field is not None and repeats else None
         instance: Optional[int] = None
         value: Optional[WhatIfValue] = None
         if numbered is not None:
             assert field is not None
-            instance = resolve_instance(ref, field, target, numbered, cell)
+            instance = self.resolve_instance(ref, field, target, numbered, cell)
             if instance not in numbered:
                 return _Read(blank, instance)  # an instance that does not exist reads as blank
             # a field hidden in this instance counts as blank, as a participant would experience it
-            if target == context.event and (ref.name, instance) in blank_cells:
+            if target == self.context.event and (ref.name, instance) in self.blank_cells:
                 return _Read(blank, instance)
             value = numbered[instance].get(ref.name)
         else:
             if ref.instance and repeats:
                 return _Read(None)  # an instance of a repeating form the context holds no instances of cannot be read
             # a field hidden by branching or form display logic counts as blank, as a participant would experience it
-            if target == context.event and (ref.name, None) in blank_cells:
+            if target == self.context.event and (ref.name, None) in self.blank_cells:
                 return _Read(blank)
-            value = context.value_of(target, ref.name)
+            value = self.context.value_of(target, ref.name)
             # nothing set: a calculation or a default can still give it a value (not yet for fields of instances)
             if value is None:
-                if derive and field is not None and not (ref.code and is_checkbox):
-                    return derived_read(field, target)
+                if self.derive and field is not None and not (ref.code and is_checkbox):
+                    return self.derived_read(field, target)
                 return _Read(None)
         if value is None:
             return _Read(None, instance)
@@ -1330,148 +1418,94 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
             return _Read("1" if ref.code in checked else "0", instance)
         return _Read(_joined(value), instance)
 
-    viewed_event = model.viewed_event(context.event)
-    instance_offsets = {"current-instance": 0, "previous-instance": -1, "next-instance": 1}
 
-    def lookup_smart(name: str, cell: Optional[Cell], form: Optional[str] = None) -> Optional[str]:
+    def lookup_smart(self, name: str, cell: Optional[Cell], form: Optional[str] = None) -> Optional[str]:
         # the instance being evaluated answers its own smart variables; blank outside a repeating form
-        if name in instance_offsets or name in ("first-instance", "last-instance"):
+        if name in _INSTANCE_OFFSETS or name in ("first-instance", "last-instance"):
             if name in ("first-instance", "last-instance"):
                 # REDCap pipes the lowest or highest saved instance of the form, and 1 when none is saved: for a form that does not repeat too
                 of_form = cell.form if cell is not None else form
                 if of_form is None:
                     return ""
-                saved = saved_numbers(of_form, context.event)
+                saved = self.saved_numbers(of_form, self.context.event)
                 return str(min(saved) if name == "first-instance" else max(saved)) if saved else "1"
-            if context.complete and cell is not None:
+            if self.context.complete and cell is not None:
                 # REDCap: the instance numbered one less or one more when it exists, else blank (not the nearest saved instance)
-                existing = saved_numbers(cell.form, context.event)
+                existing = self.saved_numbers(cell.form, self.context.event)
                 if name == "previous-instance":
                     return str(cell.instance - 1) if cell.instance - 1 in existing else ""
                 if name == "next-instance":
                     return str(cell.instance + 1) if cell.instance + 1 in existing else ""
                 return str(cell.instance)
-            number = None if cell is None else cell.instance + instance_offsets.get(name, 0)
+            number = None if cell is None else cell.instance + _INSTANCE_OFFSETS.get(name, 0)
             return "" if number is None or number < 1 else str(number)
         # what the model and the viewed event decide, in exploring mode as in complete mode (they do not depend on the record's data)
-        if viewed_event is not None and name in _EVENT_NEIGHBOUR_NAMES:
-            chosen = neighbour_event(model, viewed_event, name)
+        if self.viewed_event is not None and name in _EVENT_NEIGHBOUR_NAMES:
+            chosen = neighbour_event(self.model, self.viewed_event, name)
             if chosen is None:
                 return ""
             return event_label_of(chosen) if name.endswith("-label") else chosen.id
-        if name == "event-number" and viewed_event is not None:
-            same_arm = [item.id for item in (model.events or [viewed_event]) if item.arm == viewed_event.arm]
-            return str(same_arm.index(viewed_event.id) + 1)
+        if name == "event-number" and self.viewed_event is not None:
+            same_arm = [item.id for item in (self.model.events or [self.viewed_event]) if item.arm == self.viewed_event.arm]
+            return str(same_arm.index(self.viewed_event.id) + 1)
         if name in ("instrument-name", "instrument-label"):
             current_form = form if form is not None else (cell.form if cell is not None else None)
             if current_form is not None:
-                return current_form if name == "instrument-name" else model.form_labels.get(current_form, current_form)
-            if context.complete:
+                return current_form if name == "instrument-name" else self.model.form_labels.get(current_form, current_form)
+            if self.context.complete:
                 return None
-        if name == "record-name" and (context.complete or context.record is not None):
-            return context.record
+        if name == "record-name" and (self.context.complete or self.context.record is not None):
+            return self.context.record
         # the event the record is viewed in answers its own smart variables; anything else is a value the user sets
-        if name == "event-name" and context.event:
-            return context.event
-        if viewed_event is not None:
-            derived = _event_smart_value(viewed_event, name)
+        if name == "event-name" and self.context.event:
+            return self.context.event
+        if self.viewed_event is not None:
+            derived = _event_smart_value(self.viewed_event, name)
             if derived is not None:
                 return derived
         key = smart_key(name)
         value: Optional[WhatIfValue] = None
-        value = context.value_of(context.event, key)
+        value = self.context.value_of(self.context.event, key)
         if value is None and name.startswith("form-url:"):
             # built from the installation's base url, version and project id, the record, the event id and the instance (checked against REDCap)
             def environment(variable: str) -> Optional[str]:
-                found = context.value_of(context.event, smart_key(variable))
-                if found is None and context.complete:
+                found = self.context.value_of(self.context.event, smart_key(variable))
+                if found is None and self.context.complete:
                     found = SESSION_DEFAULTS.get(variable)   # the version this engine follows, unless the caller says otherwise
                 return _joined(found)
 
             base, version, project_id, event_id = (environment(item) for item in ("redcap-base-url", "redcap-version", "project-id", "event-id"))
-            if base and version and project_id and event_id and context.record:
+            if base and version and project_id and event_id and self.context.record:
                 # the page's instance is kept for the instrument that repeats on it and in a repeating event; any other instrument is its first instance
                 target_form = name[len("form-url:"):]
-                in_repeating_event = viewed_event is not None and viewed_event.repeating
+                in_repeating_event = self.viewed_event is not None and self.viewed_event.repeating
                 number = cell.instance if cell is not None and (in_repeating_event or cell.form == target_form) else 1
-                return "%sredcap_v%s/DataEntry/index.php?pid=%s&page=%s&id=%s&event_id=%s&instance=%d" % (base, version, project_id, target_form, context.record, event_id, number)
-        if value is None and context.complete and name in SESSION_DEFAULTS:
+                return "%sredcap_v%s/DataEntry/index.php?pid=%s&page=%s&id=%s&event_id=%s&instance=%d" % (base, version, project_id, target_form, self.context.record, event_id, number)
+        if value is None and self.context.complete and name in SESSION_DEFAULTS:
             return SESSION_DEFAULTS[name]   # a pipeline has no role, DAG or survey unless the caller says otherwise
         return _joined(value)
 
-    class _Tracking:
-        """A lookup that reads in ``base``, and the inputs it found not to be known."""
-
-        def __init__(self, cell: Optional[Cell], base: Optional[str], form: Optional[str] = None) -> None:
-            self.cell = cell
-            self.base = base
-            self.form = form
-            self.recorded: List[MissingInput] = []
-            #: Reading for ``@DEFAULT``/``@SETVALUE`` text (REDCap's piping), not for logic: a repeating field written with no instance, outside any
-            #: instance, means its first one there.
-            self.piping = False
-
-        def replaced_by_blank_literal(self, ref: LogicFieldRef) -> bool:
-            """``[x][current-instance]`` in a longitudinal project with nothing repeating: REDCap's piping puts a literal '' in its place (see ``complete_read``)."""
-            return _pipes_blank_literal(model, context, ref)
-
-        def chk_null(self, ref: LogicFieldRef) -> bool:
-            if self.replaced_by_blank_literal(ref):
-                return False   # not read from a field
-            return wraps_in_chk_null(model.fields.get(ref.name), bool(ref.code), model.missing_codes)
-
-        def missing_codes(self) -> Set[str]:
-            return model.missing_codes
-
-        def field(self, ref: LogicFieldRef) -> Optional[str]:
-            read = lookup_field(ref, self.cell, self.base, self.piping)
-            if read.value is None:
-                # nobody sets a calculation: report the inputs that decide it, and the field itself only when they are not known
-                if read.deciding:
-                    self.recorded.extend(read.deciding)
-                else:
-                    self.recorded.append(MissingInput(ref.name, target_event(ref, self.base), read.instance))
-            return read.value
-
-        def smart(self, name: str) -> Optional[str]:
-            value = lookup_smart(name, self.cell, self.form)
-            if value is None:
-                self.recorded.append(MissingInput(smart_key(name), None))
-            return value
-
-        def today(self) -> Optional[str]:
-            return context.today
-
-        def now(self) -> Optional[str]:
-            return context.now
-
-        def date_order(self, ref: LogicFieldRef) -> str:
-            """'dmy', 'mdy' or 'ymd' from the referenced field's validation suffix; '' when unknown."""
-            field = model.fields.get(ref.name)
-            suffix = (field.validation if field is not None else "") or ""
-            order = suffix.rsplit("_", 1)[-1]
-            return order if suffix.startswith("date") and order in ("dmy", "mdy", "ymd") else ""
-
-    def evaluate(text: str, cell: Optional[Cell], form: Optional[str] = None) -> _Tracked:
-        tracking = _Tracking(cell, context.event, form)
+    def evaluate(self, text: str, cell: Optional[Cell], form: Optional[str] = None) -> _Tracked:
+        tracking = _Tracking(self, cell, self.context.event, form)
         names = {match.split("(")[0].split(":")[0] for match in re.findall(r"\[([^\[\]]+)\]", text)}
-        fetched_fields[0] = {name for name in names if name in model.fields}
+        self.fetched_fields = {name for name in names if name in self.model.fields}
         try:
             result = evaluate_condition(text, tracking).result
         finally:
-            fetched_fields[0] = None
+            self.fetched_fields = None
         return _Tracked(result, _unique_inputs(tracking.recorded) if result is None else [])
 
-    def derived_values() -> Dict[str, str]:
+    def derived_values(self) -> Dict[str, str]:
         """The value each calculated field, or field with a top-level ``@DEFAULT``, has in the viewed event, when it comes from its
         inputs: not set by hand, collected in the event, not hidden so that it reads blank, and decided. The intermediate steps of a
         chain of calculations. (Not for a field of a repeating form that has instances in the context: derivation is not done there yet.)"""
         values: Dict[str, str] = {}
-        if not derive:
+        if not self.derive:
             return values
-        declined.clear()
-        definition = model.event(context.event)
-        for variable, field in model.fields.items():
+        self.declined.clear()
+        context = self.context
+        definition = self.model.event(context.event)
+        for variable, field in self.model.fields.items():
             calculation = calculation_of(field)
             clock_tag = _CLOCK_TAG.search(_tags_outside_quoted_values(field.annotation)) is not None
             # a value tag inside an @IF counts here: which one applies is decided below, per instance (``value_tags``)
@@ -1479,89 +1513,105 @@ def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "
             has_value_tag = conditional or top_level_default(field.annotation) is not None or top_level_setvalue(field.annotation) is not None
             if calculation is None and not has_value_tag and not clock_tag:
                 continue
-            refusal = None if calculation is None else calculation_refusal(calculation[1], known_event_ids)
+            refusal = None if calculation is None else calculation_refusal(calculation[1], self.known_event_ids)
             if refusal is not None:
-                declined[variable] = DECLINED_REFUSED_LOGIC   # REDCap drops the field wherever it is, so this comes before every other reason
+                self.declined[variable] = DECLINED_REFUSED_LOGIC   # REDCap drops the field wherever it is, so this comes before every other reason
                 continue
-            if context.complete and calculation is not None and not event_has_saved_data(context.event):
-                declined[variable] = DECLINED_NO_DATA_IN_EVENT
+            if context.complete and calculation is not None and not self.event_has_saved_data(context.event):
+                self.declined[variable] = DECLINED_NO_DATA_IN_EVENT
                 continue  # the server calculates nothing in an event the record has no data in (``event_has_saved_data``)
             if definition is not None and field.form not in definition.forms:
                 if calculation is not None:
-                    declined[variable] = DECLINED_NOT_COLLECTED
+                    self.declined[variable] = DECLINED_NOT_COLLECTED
                 continue
-            if (variable, None) in blank_cells and not context.complete:  # REDCap calculates a hidden field too
+            if (variable, None) in self.blank_cells and not context.complete:  # REDCap calculates a hidden field too
                 continue
             if clock_tag and calculation is None and not has_value_tag:
-                # the page fills a blank date or time from the browser's clock (per instance of a repeating form)
-                filled = clock_fill_of(field, None, context.event)
-                if filled is None:
-                    continue
-                if is_worked_per_instance(model, context, field.form):
-                    for number in instance_numbers(field.form, context.event):
-                        stored = context.stored_in_instance(context.event, field.form, number, variable)
-                        if stored in (None, "", []):
-                            values[cell_key(variable, number)] = filled
-                else:
-                    stored_plain = context.value_of(context.event, variable)
-                    if stored_plain in (None, "", []):
-                        values[variable] = filled
-                continue
-            if is_worked_per_instance(model, context, field.form):
+                self._derive_clock(values, field)
+            elif is_worked_per_instance(self.model, context, field.form):
                 if context.complete and calculation is None and has_value_tag:
-                    # @SETVALUE always; @DEFAULT only into an instance that has no data and a blank field; an @IF is resolved for that instance first
-                    for number in instance_numbers(field.form, context.event):
-                        text_tag, default_text, decided, _unresolved = value_tags(field, Cell(field.form, number), context.event)
-                        if not decided:
-                            continue
-                        if text_tag is None and default_text is None:
-                            filled_here = clock_fill_of(field, Cell(field.form, number), context.event) if clock_tag else None   # an @IF may pick a clock tag
-                            if filled_here is not None and context.stored_in_instance(context.event, field.form, number, variable) in (None, "", []):
-                                values[cell_key(variable, number)] = filled_here
-                            continue
-                        stored = context.stored_in_instance(context.event, field.form, number, variable)
-                        if text_tag is None and (stored not in (None, "", []) or instance_has_data(field.form, context.event, number)):
-                            continue
-                        value, _recorded = piped_value(text_tag if text_tag is not None else default_text or "", Cell(field.form, number), context.event, field.form)
-                        if value is not None:
-                            values[cell_key(variable, number)] = value
-                    continue
-                if context.complete and calculation is not None:
-                    # per instance; the value is worked out inside that instance. A form with no saved instance has the blank instance 1 only when
-                    # ``Records::getData`` added it (``has_repeated_instances``): in a project where nothing of any repeating form was saved, REDCap calculates nothing
-                    numbers = sorted(saved_numbers(field.form, context.event)) or ([1] if has_repeated_instances() else [])
-                    if not numbers:
-                        declined[variable + "#1"] = DECLINED_NO_BLANK_INSTANCE
-                    for number in numbers:
-                        stored = context.stored_in_instance(context.event, field.form, number, variable)
-                        if stored is not None:
-                            continue
-                        tracking = _Tracking(Cell(field.form, number), context.event, field.form)
-                        value, unsupported = evaluate_calculated(calculation, tracking, known_event_ids)
-                        if value == "NAN" and calculation[0] == "calcdate":
-                            value = ""
-                        if value is not None:
-                            values[cell_key(variable, number)] = value
-                        else:
-                            declined[cell_key(variable, number)] = _decline_reason(unsupported)
-                continue
-            set_by_hand = context.value_of(context.event, variable)
-            if set_by_hand is not None and value_tags(field, None, context.event)[0] is None:
-                continue  # @SETVALUE overwrites what is stored; anything else keeps it (an @IF that cannot be decided leaves the stored value as it is)
-            read = derived_read(field, context.event)
-            if read.value is not None:
-                values[variable] = read.value
-            elif read.declined is not None:
-                declined[variable] = read.declined
+                    self._derive_instance_tags(values, field, clock_tag)
+                elif context.complete and calculation is not None:
+                    self._derive_instance_calculation(values, field, calculation)
+            else:
+                self._derive_plain(values, field)
         return values
 
-    return _Evaluator(evaluate, derived_values, declined)
+    def _derive_clock(self, values: Dict[str, str], field: FieldInfo) -> None:
+        """The page fills a blank date or time from the browser's clock (per instance of a repeating form)."""
+        context = self.context
+        variable = field.variable
+        filled = self.clock_fill_of(field, None, context.event)
+        if filled is None:
+            return
+        if is_worked_per_instance(self.model, context, field.form):
+            for number in self.instance_numbers(field.form, context.event):
+                stored = context.stored_in_instance(context.event, field.form, number, variable)
+                if stored in (None, "", []):
+                    values[cell_key(variable, number)] = filled
+        else:
+            stored_plain = context.value_of(context.event, variable)
+            if stored_plain in (None, "", []):
+                values[variable] = filled
+
+    def _derive_instance_tags(self, values: Dict[str, str], field: FieldInfo, clock_tag: bool) -> None:
+        """@SETVALUE always; @DEFAULT only into an instance that has no data and a blank field; an @IF is resolved for that instance first."""
+        context = self.context
+        variable = field.variable
+        for number in self.instance_numbers(field.form, context.event):
+            cell = Cell(field.form, number)
+            text_tag, default_text, decided, _unresolved = self.value_tags(field, cell, context.event)
+            if not decided:
+                continue
+            stored = context.stored_in_instance(context.event, field.form, number, variable)
+            if text_tag is None and default_text is None:
+                filled_here = self.clock_fill_of(field, cell, context.event) if clock_tag else None   # an @IF may pick a clock tag
+                if filled_here is not None and stored in (None, "", []):
+                    values[cell_key(variable, number)] = filled_here
+                continue
+            if text_tag is None and (stored not in (None, "", []) or self.instance_has_data(field.form, context.event, number)):
+                continue
+            value, _recorded = self.piped_value(text_tag if text_tag is not None else default_text or "", cell, context.event, field.form)
+            if value is not None:
+                values[cell_key(variable, number)] = value
+
+    def _derive_instance_calculation(self, values: Dict[str, str], field: FieldInfo, calculation: Tuple[str, str]) -> None:
+        """Per instance; the value is worked out inside that instance. A form with no saved instance has the blank instance 1 only when
+        ``Records::getData`` added it (``has_repeated_instances``): in a project where nothing of any repeating form was saved, REDCap calculates nothing."""
+        context = self.context
+        variable = field.variable
+        numbers = sorted(self.saved_numbers(field.form, context.event)) or ([1] if self.has_repeated_instances() else [])
+        if not numbers:
+            self.declined[variable + "#1"] = DECLINED_NO_BLANK_INSTANCE
+        for number in numbers:
+            if context.stored_in_instance(context.event, field.form, number, variable) is not None:
+                continue
+            tracking = _Tracking(self, Cell(field.form, number), context.event, field.form)
+            value, unsupported = evaluate_calculated(calculation, tracking, self.known_event_ids)
+            if value == "NAN" and calculation[0] == "calcdate":
+                value = ""
+            if value is not None:
+                values[cell_key(variable, number)] = value
+            else:
+                self.declined[cell_key(variable, number)] = _decline_reason(unsupported)
+
+    def _derive_plain(self, values: Dict[str, str], field: FieldInfo) -> None:
+        """A field outside any repeating form's instances: its calculation or default, read in the viewed event."""
+        context = self.context
+        variable = field.variable
+        set_by_hand = context.value_of(context.event, variable)
+        if set_by_hand is not None and self.value_tags(field, None, context.event)[0] is None:
+            return  # @SETVALUE overwrites what is stored; anything else keeps it (an @IF that cannot be decided leaves the stored value as it is)
+        read = self.derived_read(field, context.event)
+        if read.value is not None:
+            values[variable] = read.value
+        elif read.declined is not None:
+            self.declined[variable] = read.declined
 
 
-class _Evaluator(NamedTuple):
-    evaluate: Evaluate
-    derived_values: Callable[[], Dict[str, str]]
-    declined: Dict[str, str]
+def _make_evaluate(model: Model, context: Context, blank_cells: BlankCells) -> "_Evaluator":
+    return _Evaluator(_ModelIndex(model), context, blank_cells)
+
 
 
 @dataclass
@@ -1630,13 +1680,14 @@ def evaluate_visibility_full(model: Model, context: Context) -> VisibilityOutcom
     for node_id in model.form_nodes:
         current[node_id] = VisibilityInfo("unknown")
 
+    index = _ModelIndex(model)
     blank_cells: BlankCells = set()
     judged: List[Tuple[str, Optional[Cell], Optional[str]]] = []
     viewed = model.viewed_event(context.event)
     converged = True
     for _round in range(MAX_ROUNDS):
         previous = current
-        round_evaluate = _make_evaluate(model, context, blank_cells).evaluate
+        round_evaluate = _Evaluator(index, context, blank_cells).evaluate
         judged = []
 
         def evaluate(text: str, cell: Optional[Cell] = None, form: Optional[str] = None, _judge: Evaluate = round_evaluate, _log: List[Any] = judged) -> _Tracked:
@@ -1646,12 +1697,12 @@ def evaluate_visibility_full(model: Model, context: Context) -> VisibilityOutcom
         following: Dict[str, VisibilityInfo] = {}
         next_blank: BlankCells = set()
         for node_id in model.form_nodes:
-            following[node_id] = _form_node_info(model, node_id, context, evaluate)
+            following[node_id] = _form_node_info(index, node_id, context, evaluate)
             node_form = model.form_nodes[node_id].form
             if context.complete and viewed is not None and node_form in viewed.forms and model.repeats(node_form, context.event):
                 # in a repeating event REDCap judges the rule inside each instance
                 for number in sorted(context.instances_of(context.event, node_form) or {1: {}}):
-                    following[node_id + "#" + str(number)] = _form_node_info(model, node_id, context, evaluate, Cell(node_form, number))
+                    following[node_id + "#" + str(number)] = _form_node_info(index, node_id, context, evaluate, Cell(node_form, number))
         for field, instance in cells:
             info, blank = _field_outcome(model, field, context, evaluate, following, instance)
             following[cell_key(field.variable, instance)] = info
@@ -1664,7 +1715,7 @@ def evaluate_visibility_full(model: Model, context: Context) -> VisibilityOutcom
             break
     else:
         converged = False
-    evaluator = _make_evaluate(model, context, blank_cells)
+    evaluator = _Evaluator(index, context, blank_cells)
     derived = evaluator.derived_values()
     return VisibilityOutcome(
         current,

@@ -1106,116 +1106,248 @@ def _calcdate(arguments: List[JsValue], page: "BrowserPage") -> JsValue:
     return result + " %02d:%02d" % (moved.hour, moved.minute)
 
 
+def _nth_argument(arguments: List[JsValue], index: int) -> JsValue:
+    return arguments[index] if len(arguments) > index else None
+
+
+def _function_is_number(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _is_number_text(_nth_argument(arguments, 0))
+
+
+def _function_contains(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _stripos(_nth_argument(arguments, 0), _nth_argument(arguments, 1)) != -1
+
+
+def _function_not_contain(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _stripos(_nth_argument(arguments, 0), _nth_argument(arguments, 1)) == -1
+
+
+def _function_starts_with(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    first, second = _nth_argument(arguments, 0), _nth_argument(arguments, 1)
+    return to_text(second) == "" or _stripos(first, second) == 0
+
+
+def _function_ends_with(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    haystack, needle = _must_be_text(_nth_argument(arguments, 0)), _must_be_text(_nth_argument(arguments, 1))
+    return needle == "" or _stripos(haystack[::-1], needle[::-1]) == 0
+
+
+def _function_replace_text(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    replacement = to_text(_nth_argument(arguments, 2))
+    if "$" in replacement:
+        raise Unknown("replace_text with $")
+    return _must_be_text(_nth_argument(arguments, 0)).replace(to_text(_nth_argument(arguments, 1)), replacement)
+
+
+def _function_exponential(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    if is_nan(first):
+        return "NaN"
+    try:
+        return math.exp(to_number(first))
+    except OverflowError:
+        return math.inf
+
+
+def _function_log(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    first, second = _nth_argument(arguments, 0), _nth_argument(arguments, 1)
+    if first is None:
+        return "NaN"
+    natural = _fdlibm_log(to_number(first))
+    if not is_numeric(second):
+        return natural
+    base_log = _fdlibm_log(to_number(second))
+    return _divide(natural, base_log)
+
+
+def _function_pow(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    raise JsError("pow is not defined")
+
+
+def _function_is_missing_code(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    if first is None:
+        return False
+    text = to_text(first)
+    return text != "" and bool(codes) and text in codes
+
+
+def _function_is_blank_or_missing_code(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    if first is None:
+        return True
+    text = to_text(first)
+    return text == "" or (bool(codes) and text in codes)
+
+
+def _function_is_blank_not_missing_code(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    return True if first is None else to_text(first) == ""
+
+
+def _function_has_missing_code(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    if first is None:
+        return False
+    text = to_text(first)
+    wanted = [piece for piece in re.sub(r"\s+", "", to_text(_nth_argument(arguments, 1))).split(",")]
+    return text != "" and bool(codes) and text in codes and any(text == piece for piece in wanted)
+
+
+def _function_round(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _round_family("round", _nth_argument(arguments, 0), _nth_argument(arguments, 1))
+
+
+def _function_round_up(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _round_family("roundup", _nth_argument(arguments, 0), _nth_argument(arguments, 1))
+
+
+def _function_round_down(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _round_family("rounddown", _nth_argument(arguments, 0), _nth_argument(arguments, 1))
+
+
+def _function_abs(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    first = _nth_argument(arguments, 0)
+    return abs(to_number(first)) if is_numeric(first) else "NaN"
+
+
+def _function_min(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _minimum_or_maximum("min", arguments)
+
+
+def _function_max(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _minimum_or_maximum("max", arguments)
+
+
+def _function_sum(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _sum_of(arguments)
+
+
+def _function_mean(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _mean_of(arguments)
+
+
+def _function_median(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _median_of(arguments)
+
+
+def _function_stdev(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _standard_deviation_of(arguments)
+
+
+def _function_length(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return float(_utf16_length(to_text(_nth_argument(arguments, 0))))
+
+
+def _function_concat(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _concatenate(arguments)
+
+
+def _function_concat_ws(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _concatenate_with_separator(arguments)
+
+
+def _function_upper(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return to_text(_nth_argument(arguments, 0)).upper()
+
+
+def _function_lower(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return to_text(_nth_argument(arguments, 0)).lower()
+
+
+def _function_trim(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    text = to_text(_nth_argument(arguments, 0))
+    return "" if text == "" else text.strip(_JS_SPACE)
+
+
+def _function_left(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    text, second = to_text(_nth_argument(arguments, 0)), _nth_argument(arguments, 1)
+    return "" if not _is_integer(second) or to_number(second) < 1 else _substring(text, 1.0, second)
+
+
+def _function_right(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    text, second = to_text(_nth_argument(arguments, 0)), _nth_argument(arguments, 1)
+    if not _is_integer(second) or to_number(second) < 1 or to_number(second) > _utf16_length(text):
+        return ""
+    return _substring(text, float(_utf16_length(text) + 1 - int(to_number(second))), second)
+
+
+def _function_mid(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _substring(to_text(_nth_argument(arguments, 0)), _nth_argument(arguments, 1), _nth_argument(arguments, 2))
+
+
+def _function_find(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    haystack, needle = to_text(_nth_argument(arguments, 1)).lower(), to_text(_nth_argument(arguments, 0)).lower()
+    position = haystack.find(needle)
+    return float(0 if position < 0 else _utf16_length(haystack[:position]) + 1)
+
+
+def _function_is_integer(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _is_integer(_nth_argument(arguments, 0))
+
+
+def _function_mod(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    return _modulo(arguments)
+
+
+def _function_sqrt(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+    # formatLogicToJS writes sqrt(x) as Math.pow(x, 0.5)
+    try:
+        return math.pow(to_number(_nth_argument(arguments, 0)), 0.5)
+    except ValueError:
+        return math.nan
+    except OverflowError:
+        return math.inf
+
+
+_FUNCTION_HANDLERS: Dict[str, Callable[[List[JsValue], Set[str]], JsValue]] = {
+    "isnumber": _function_is_number,
+    "contains": _function_contains,
+    "not_contain": _function_not_contain,
+    "starts_with": _function_starts_with,
+    "ends_with": _function_ends_with,
+    "replace_text": _function_replace_text,
+    "exponential": _function_exponential,
+    "log": _function_log,
+    "pow": _function_pow,
+    "ismissingcode": _function_is_missing_code,
+    "isblankormissingcode": _function_is_blank_or_missing_code,
+    "isblanknotmissingcode": _function_is_blank_not_missing_code,
+    "hasmissingcode": _function_has_missing_code,
+    "round": _function_round,
+    "roundup": _function_round_up,
+    "rounddown": _function_round_down,
+    "abs": _function_abs,
+    "min": _function_min,
+    "max": _function_max,
+    "sum": _function_sum,
+    "mean": _function_mean,
+    "median": _function_median,
+    "stdev": _function_stdev,
+    "length": _function_length,
+    "concat": _function_concat,
+    "concat_ws": _function_concat_ws,
+    "upper": _function_upper,
+    "lower": _function_lower,
+    "trim": _function_trim,
+    "left": _function_left,
+    "right": _function_right,
+    "mid": _function_mid,
+    "find": _function_find,
+    "isinteger": _function_is_integer,
+    "mod": _function_mod,
+    "sqrt": _function_sqrt,
+}
+
+
 def _function(name: str, arguments: List[JsValue], codes: Set[str]) -> JsValue:
-    first = arguments[0] if arguments else None
-    second = arguments[1] if len(arguments) > 1 else None
-    if name == "isnumber":
-        return _is_number_text(first)
-    if name == "contains":
-        return _stripos(first, second) != -1
-    if name == "not_contain":
-        return _stripos(first, second) == -1
-    if name == "starts_with":
-        return to_text(second) == "" or _stripos(first, second) == 0
-    if name == "ends_with":
-        haystack, needle = _must_be_text(first), _must_be_text(second)
-        return needle == "" or _stripos(haystack[::-1], needle[::-1]) == 0
-    if name == "replace_text":
-        replacement = to_text(arguments[2] if len(arguments) > 2 else None)
-        if "$" in replacement:
-            raise Unknown("replace_text with $")
-        return _must_be_text(first).replace(to_text(second), replacement)
-    if name == "exponential":
-        if is_nan(first):
-            return "NaN"
-        try:
-            return math.exp(to_number(first))
-        except OverflowError:
-            return math.inf
-    if name == "log":
-        if first is None:
-            return "NaN"
-        number = to_number(first)
-        natural = _fdlibm_log(number)
-        if not is_numeric(second):
-            return natural
-        base = to_number(second)
-        base_log = _fdlibm_log(base)
-        return _divide(natural, base_log)
-    if name == "pow":
-        raise JsError("pow is not defined")
-    if name in ("ismissingcode", "isblankormissingcode", "isblanknotmissingcode", "hasmissingcode"):
-        if first is None:
-            return name in ("isblankormissingcode", "isblanknotmissingcode")
-        text = to_text(first)
-        is_code = bool(codes) and text in codes
-        if name == "ismissingcode":
-            return text != "" and is_code
-        if name == "isblankormissingcode":
-            return text == "" or is_code
-        if name == "isblanknotmissingcode":
-            return text == ""
-        wanted = [piece for piece in re.sub(r"\s+", "", to_text(second)).split(",")]
-        return text != "" and is_code and any(text == piece for piece in wanted)
-    if name in ("round", "roundup", "rounddown"):
-        return _round_family(name, first, second)
-    if name == "abs":
-        return abs(to_number(first)) if is_numeric(first) else "NaN"
-    if name in ("min", "max"):
-        return _minimum_or_maximum(name, arguments)
-    if name == "sum":
-        return _sum_of(arguments)
-    if name == "mean":
-        return _mean_of(arguments)
-    if name == "median":
-        return _median_of(arguments)
-    if name == "stdev":
-        return _standard_deviation_of(arguments)
-    if name == "length":
-        return float(_utf16_length(to_text(first)))
-    if name == "concat":
-        return _concatenate(arguments)
-    if name == "concat_ws":
-        return _concatenate_with_separator(arguments)
-    if name == "upper":
-        return to_text(first).upper()
-    if name == "lower":
-        return to_text(first).lower()
-    if name == "trim":
-        text = to_text(first)
-        return "" if text == "" else text.strip(_JS_SPACE)
-    if name == "left":
-        text = to_text(first)
-        return "" if not _is_integer(second) or to_number(second) < 1 else _substring(text, 1.0, second)
-    if name == "right":
-        text = to_text(first)
-        if not _is_integer(second) or to_number(second) < 1 or to_number(second) > _utf16_length(text):
-            return ""
-        return _substring(text, float(_utf16_length(text) + 1 - int(to_number(second))), second)
-    if name == "mid":
-        return _substring(to_text(first), second, arguments[2] if len(arguments) > 2 else None)
-    if name == "find":
-        haystack, needle = to_text(second).lower(), to_text(first).lower()
-        position = haystack.find(needle)
-        return float(0 if position < 0 else _utf16_length(haystack[:position]) + 1)
-    if name == "isinteger":
-        return _is_integer(first)
-    if name == "mod":
-        return _modulo(arguments)
-    if name == "sqrt":  # formatLogicToJS writes sqrt(x) as Math.pow(x, 0.5)
-        try:
-            return math.pow(to_number(first), 0.5)
-        except ValueError:
-            return math.nan
-        except OverflowError:
-            return math.inf
-    raise Unknown(name)
+    handler = _FUNCTION_HANDLERS.get(name)
+    if handler is None:
+        raise Unknown(name)
+    return handler(arguments, codes)
 
 
-_FUNCTION_NAMES = frozenset(
-    "round roundup rounddown abs min max sum mean median stdev length concat concat_ws upper lower trim left right mid find isinteger mod sqrt "
-    "isnumber contains not_contain starts_with ends_with replace_text exponential log pow ismissingcode isblankormissingcode isblanknotmissingcode hasmissingcode".split()
-)
+_FUNCTION_NAMES = frozenset(_FUNCTION_HANDLERS)
 
 
 # ---------------------------------------------------------------------------
@@ -1443,6 +1575,71 @@ def _comparison(node: _Binary, page: BrowserPage, evaluate: Callable) -> JsValue
     return relational(operator, left_value, right_value)
 
 
+def _date_part_call(node: "_Call", page: BrowserPage) -> JsValue:
+    if len(node.args) != 1 or not isinstance(node.args[0], (_Field, _Text)):
+        raise Unknown(node.name + " of an expression")
+    argument = node.args[0]
+    if isinstance(argument, _Text):
+        return _date_part(node.name, argument.value, None, None, page.today)
+    if argument.ref.code:
+        raise Unknown(node.name + " of a checkbox")
+    raw = page.raw_input(argument.ref)
+    field = page.fields.get(argument.ref.name)
+    return _date_part(node.name, None, raw, (field.validation if field else "") or None, page.today)
+
+
+def _day_of_the_week_call(node: "_Call", page: BrowserPage) -> JsValue:
+    if not node.args or len(node.args) > 2 or not isinstance(node.args[0], (_Field, _Text)):
+        raise Unknown("dayoftheweek arguments")
+    first = node.args[0]
+    text = to_text(_evaluate(first, page))
+    if text.lower() in ("now", "today"):
+        clock = page.now if text.lower() == "now" else page.today
+        if clock is None:
+            raise Unknown("clock")
+        text = clock
+    if isinstance(first, _Field) and len(node.args) == 1:
+        if first.ref.code or first.ref.event or first.ref.instance:
+            raise Unknown("dayoftheweek of a qualified reference")
+        element = page.raw_input(first.ref)
+        field = page.fields.get(first.ref.name)
+        text = _element_as_ymd(element, (field.validation if field else "") or None)
+    elif len(node.args) == 2:
+        raise Unknown("dayoftheweek with a second argument")
+    return _local_weekday(text)
+
+
+def _missing_code_function_call(node: "_Call", page: BrowserPage) -> JsValue:
+    if node.name not in _FUNCTION_NAMES:
+        raise Unknown(node.name)
+    raw_first = node.name in ("ismissingcode", "isblankormissingcode", "isblanknotmissingcode") or (node.name == "hasmissingcode" and len(node.args) == 1)
+    arguments = []
+    for index, argument in enumerate(node.args):
+        if raw_first and index == 0 and isinstance(argument, _Field) and not argument.ref.code:  # REDCap unwraps chkNull(field) inside these
+            arguments.append(page.raw_input(argument.ref))
+        else:
+            arguments.append(_evaluate(argument, page))
+    return _function(node.name, arguments, page.missing_codes)
+
+
+def _evaluate_call(node: "_Call", page: BrowserPage) -> JsValue:
+    if node.name == "if":
+        if len(node.args) != 3:
+            raise Unknown("if")
+        return _evaluate(node.args[1] if truthy(_evaluate(node.args[0], page)) else node.args[2], page)
+    if node.name == "datediff":
+        return _datediff_call(node, page, _evaluate)
+    if node.name in ("year", "month", "day"):
+        return _date_part_call(node, page)
+    if node.name == "dayoftheweek":
+        return _day_of_the_week_call(node, page)
+    if node.name == "calcdate":
+        return _calcdate([_evaluate(argument, page) for argument in node.args], page)
+    if node.name in ("not", "chkNullMath.pow"):
+        raise JsError(node.name + " is not defined")
+    return _missing_code_function_call(node, page)
+
+
 def _evaluate(node, page: BrowserPage) -> JsValue:
     if isinstance(node, _JsBoolean):
         return node.value
@@ -1501,56 +1698,7 @@ def _evaluate(node, page: BrowserPage) -> JsValue:
                 return -math.inf if negative else math.inf
         return _comparison(node, page, _evaluate)
     if isinstance(node, _Call):
-        if node.name == "if":
-            if len(node.args) != 3:
-                raise Unknown("if")
-            return _evaluate(node.args[1] if truthy(_evaluate(node.args[0], page)) else node.args[2], page)
-        if node.name == "datediff":
-            return _datediff_call(node, page, _evaluate)
-        if node.name in ("year", "month", "day"):
-            if len(node.args) != 1 or not isinstance(node.args[0], (_Field, _Text)):
-                raise Unknown(node.name + " of an expression")
-            argument = node.args[0]
-            if isinstance(argument, _Text):
-                return _date_part(node.name, argument.value, None, None, page.today)
-            if argument.ref.code:
-                raise Unknown(node.name + " of a checkbox")
-            raw = page.raw_input(argument.ref)
-            field = page.fields.get(argument.ref.name)
-            return _date_part(node.name, None, raw, (field.validation if field else "") or None, page.today)
-        if node.name == "dayoftheweek":
-            if not node.args or len(node.args) > 2 or not isinstance(node.args[0], (_Field, _Text)):
-                raise Unknown("dayoftheweek arguments")
-            first = node.args[0]
-            text = to_text(_evaluate(first, page))
-            if text.lower() in ("now", "today"):
-                clock = page.now if text.lower() == "now" else page.today
-                if clock is None:
-                    raise Unknown("clock")
-                text = clock
-            if isinstance(first, _Field) and len(node.args) == 1:
-                if first.ref.code or first.ref.event or first.ref.instance:
-                    raise Unknown("dayoftheweek of a qualified reference")
-                element = page.raw_input(first.ref)
-                field = page.fields.get(first.ref.name)
-                text = _element_as_ymd(element, (field.validation if field else "") or None)
-            elif len(node.args) == 2:
-                raise Unknown("dayoftheweek with a second argument")
-            return _local_weekday(text)
-        if node.name == "calcdate":
-            return _calcdate([_evaluate(argument, page) for argument in node.args], page)
-        if node.name in ("not", "chkNullMath.pow"):
-            raise JsError(node.name + " is not defined")
-        if node.name not in _FUNCTION_NAMES:
-            raise Unknown(node.name)
-        raw_first = node.name in ("ismissingcode", "isblankormissingcode", "isblanknotmissingcode") or (node.name == "hasmissingcode" and len(node.args) == 1)
-        arguments = []
-        for index, argument in enumerate(node.args):
-            if raw_first and index == 0 and isinstance(argument, _Field) and not argument.ref.code:  # REDCap unwraps chkNull(field) inside these
-                arguments.append(page.raw_input(argument.ref))
-            else:
-                arguments.append(_evaluate(argument, page))
-        return _function(node.name, arguments, page.missing_codes)
+        return _evaluate_call(node, page)
     raise Unknown("node")
 
 
@@ -1587,7 +1735,7 @@ def evaluate(text: str, page: BrowserPage) -> BrowserOutcome:
         return BrowserOutcome("unknown", reason=str(error))
     except RecursionError:
         return BrowserOutcome("unknown", reason="nesting too deep")
-    except Exception as error:  # last resort: a Python failure is not something the page does, so decline instead of crashing
+    except (ArithmeticError, ValueError, TypeError) as error:  # a numeric or conversion surprise is not something the page does: decline instead of crashing
         return BrowserOutcome("unknown", reason="internal %s" % type(error).__name__)
 
 

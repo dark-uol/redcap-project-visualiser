@@ -2,7 +2,9 @@
 
 import math
 import unittest
+from unittest import mock
 
+from redcap_display import browser
 from redcap_display.browser import BrowserField, BrowserPage, JsError, Unknown, _parse_int, _to_fixed, evaluate, to_number
 from redcap_display.logic import LogicFieldRef
 
@@ -85,6 +87,66 @@ class FormattingAndRawInputRegressionTests(unittest.TestCase):
         for logic in ("year([date])", "month([date])", "day([date])", "dayoftheweek([date])", "ismissingcode([value])"):
             with self.subTest(logic=logic):
                 self.assertEqual(evaluate(logic, undecided_page).status, "unknown")
+
+
+RECORDED_FUNCTION_NAMES = frozenset(
+    [
+        "abs", "concat", "concat_ws", "contains", "ends_with", "exponential", "find", "hasmissingcode", "isblanknotmissingcode",
+        "isblankormissingcode", "isinteger", "ismissingcode", "isnumber", "left", "length", "log", "lower", "max", "mean", "median",
+        "mid", "min", "mod", "not_contain", "pow", "replace_text", "right", "round", "rounddown", "roundup", "sqrt",
+        "starts_with", "stdev", "sum", "trim", "upper",
+    ]
+)
+
+RECORDED_DATEDIFFS = (
+    ("datediff('2020-01-01','2020-03-01','d')", 60.0),
+    ("datediff('2020-01-01','2020-03-01 12:00','h')", 1452.0),
+    ("datediff('2020-01-01 12:00','2020-03-01','h')", 1428.0),
+    ("datediff('2020-03-01 12:00:30','2020-03-01 13:00','s')", 3570.0),
+    ("datediff('2020-03-01','2020-03-01 13:00:30','m')", 780.5),
+    ("datediff('2020-03-01 13:00','2020-03-01 13:00:30','s')", 30.0),
+    ("datediff('2020-03-01 13:00:30','2020-03-01','s')", 46830.0),
+    ("datediff('2020-03-01','2020-01-01','d',true)", -60.0),
+    ("datediff('2020-03-01','2020-01-01','d','ymd',true)", -60.0),
+    ("datediff('2020-03-01','2020-01-01','d')", 60.0),
+    ("datediff('today','2024-03-10','d')", 5.0),
+    ("datediff('2024-03-10','today','d',true)", 5.0),
+    ("datediff('today','2024-03-10 10:00','h')", 110.0),
+    ("datediff('now','2024-03-14','h')", 34.5),
+    ("datediff('2024-03-14 10:00','now','h',true)", 24.5),
+    ("datediff('now','2024-03-14 10:00','m')", 1470.0),
+    ("datediff('2024-03-14','now','s')", 124200.0),
+    ("datediff('10:00','12:30','m')", 150.0),
+    ("datediff('today','now','h')", 10.5),
+    ("datediff('2024-03-15 10:00:00','today','h')", 10.0),
+    ("datediff('03-15-2024','03-10-2024 10:00','h','mdy')", 110.0),
+    ("datediff('today','03-10-2024 10:00','h','mdy')", 110.0),
+    ("datediff('now','15-03-2024','h','dmy',true)", -10.5),
+    ("datediff('','2020-01-01','d')", "NaN"),
+)
+
+
+class FunctionTableTests(unittest.TestCase):
+    def test_function_names_are_unchanged(self):
+        self.assertEqual(browser._FUNCTION_NAMES, RECORDED_FUNCTION_NAMES)
+
+
+class DatediffRecordedTests(unittest.TestCase):
+    def test_recorded_results(self):
+        page = make_page()
+        page.today = "2024-03-15"
+        page.now = "2024-03-15 10:30:00"
+        for logic, expected in RECORDED_DATEDIFFS:
+            with self.subTest(logic=logic):
+                outcome = evaluate(logic, page)
+                self.assertEqual(outcome.status, "ok")
+                self.assertEqual(outcome.value, expected)
+
+
+class UnexpectedFailureTests(unittest.TestCase):
+    def test_unexpected_attribute_error_propagates(self):
+        with mock.patch.object(browser, "_evaluate", side_effect=AttributeError("boom")), self.assertRaises(AttributeError):
+            evaluate("1+1", make_page())
 
 
 if __name__ == "__main__":

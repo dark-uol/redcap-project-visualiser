@@ -9,6 +9,7 @@ the default uses ``urllib``.
 import json
 import urllib.parse
 import urllib.request
+import warnings
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 Post = Callable[[str, Mapping[str, str]], Any]
@@ -47,8 +48,10 @@ def environment_from_api(url: str, token: str, post: Optional[Post] = None, user
     current = None
     if isinstance(me, list) and me:
         # REDCap's API does not say which user a token belongs to: name them with ``username``; otherwise, when the token sees one user, that one
-        named = [user for user in me if user.get("username") == username] if username else (me if len(me) == 1 else [])
+        named = [user for user in me if user.get("username") == username] if username is not None else (me if len(me) == 1 else [])
         current = named[0] if named else None
+    if username is not None and current is None:
+        warnings.warn("username %r was not found in the fetched user list; user values are unavailable" % username, UserWarning, stacklevel=2)
     if isinstance(current, Mapping):
         environment["user-name"] = str(current.get("username", ""))
         environment["user-fullname"] = (str(current.get("firstname", "")) + " " + str(current.get("lastname", ""))).strip()
