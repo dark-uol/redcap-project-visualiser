@@ -10,13 +10,14 @@ repeating event), the shape ``Context`` takes.
 """
 
 import re
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
+from typing import Any
+from collections.abc import Callable, Iterable, Mapping
 
 from .browser import BrowserField, BrowserPage, _Grouped, checkbox_input_name, evaluate, parse_js_logic, shown, stored
 from .logic import LogicFieldRef, _Binary, _Call, _Field, _Unary
 from .visibility import SESSION_DEFAULTS, counts_as_form_data, EventInfo, Model, _matching_parenthesis, calculation_of, event_label_of, neighbour_event, split_top_level, top_level_default, top_level_setvalue
 
-Inputs = Dict[str, Dict[str, str]]
+Inputs = dict[str, dict[str, str]]
 _BRACKET_EVENT_FIELD = re.compile(r"\[([a-z0-9][_a-z0-9]*)\]\[([a-z][_a-zA-Z0-9]*)(?:\([^)]*\))?\](\[(?:current|previous|next|first|last)-instance\])?")
 
 _UNPIPED_NAME = re.compile(r"\[([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\]")
@@ -25,7 +26,7 @@ _UNPIPED_NAME = re.compile(r"\[([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\]")
 def _references(node: Any) -> Iterable[LogicFieldRef]:
     """The field references of a parsed expression, left to right. An explicit stack, not recursion: a long chain of terms is deeper than
     the recursion limit, and this walk runs outside the evaluator's guard."""
-    pending: List[Any] = [node]
+    pending: list[Any] = [node]
     while pending:
         current = pending.pop()
         if isinstance(current, _Field):
@@ -41,7 +42,7 @@ def _references(node: Any) -> Iterable[LogicFieldRef]:
             pending.extend(reversed(current.args))
 
 
-def _page_calcdate(project: "BrowserProject", info: Any, text: str) -> str:
+def _page_calcdate(project: BrowserProject, info: Any, text: str) -> str:
     """The JavaScript ``calcdate(…)`` REDCap builds (``Calculate::buildCalcDateEquation``): the equation's own arguments, then the source date format
     (that of the first date field in the first argument), the destination's data type and its date format."""
     inside = re.sub(r"^calcdate\((.*), '[a-z_]+'\)$", r"\1", text, flags=re.S)
@@ -72,7 +73,7 @@ class BrowserProject:
         self.primary_key = model.primary_key
         events = model.events_or_classic()   # a project without events has the one event REDCap calls event_1_arm_1
         self.events = [event.id for event in events]
-        self.events_of_form: Dict[str, Set[str]] = {}
+        self.events_of_form: dict[str, set[str]] = {}
         for event in events:
             for form in event.forms:
                 self.events_of_form.setdefault(form, set()).add(event.id)
@@ -87,11 +88,11 @@ class BrowserProject:
             for name, info in model.fields.items()
         }
         # what depends only on the form, worked out on first use: every page of the form (each event, instance and record) reads it, more than once
-        self._form_fields: Dict[str, List[str]] = {}
-        self._other_form_calculations: Dict[str, List[Tuple[str, str]]] = {}
-        self._logic_texts: Dict[str, List[Tuple[str, str, str]]] = {}
+        self._form_fields: dict[str, list[str]] = {}
+        self._other_form_calculations: dict[str, list[tuple[str, str]]] = {}
+        self._logic_texts: dict[str, list[tuple[str, str, str]]] = {}
 
-    def form_fields(self, form: str) -> List[str]:
+    def form_fields(self, form: str) -> list[str]:
         if form not in self._form_fields:
             self._form_fields[form] = [name for name, info in self.fields.items() if info.form == form]
         return self._form_fields[form]
@@ -99,7 +100,7 @@ class BrowserProject:
     def is_repeating(self, event: str, form: str) -> bool:
         return event in self.repeating_events or (event, form) in self.repeating_forms
 
-    def other_form_calculations(self, form: str) -> List[Tuple[str, str]]:
+    def other_form_calculations(self, form: str) -> list[tuple[str, str]]:
         """``(field, text)`` of calculations of other forms that read this form's fields: ``getCalcFields`` does not feed them to the page, but the
         fields they read, and the calculated field itself, are added to the page as hidden inputs."""
         if form in self._other_form_calculations:
@@ -109,12 +110,12 @@ class BrowserProject:
                 if info.type == "calc" and info.form != form and not info.synthetic and info.calc.strip() and any("[" + other + "]" in info.calc for other in in_form)]
         return found
 
-    def logic_texts(self, form: str) -> List[Tuple[str, str, str]]:
+    def logic_texts(self, form: str) -> list[tuple[str, str, str]]:
         """``(field, kind, text)`` for what the page for ``form`` evaluates: calculations first (``getCalcFields``: the form's own and
         those of other forms that read its fields), then branching logic."""
         if form in self._logic_texts:
             return self._logic_texts[form]
-        calculations: List[Tuple[str, str, str]] = []
+        calculations: list[tuple[str, str, str]] = []
         for name, info in self.fields.items():
             if info.synthetic or info.form != form:
                 continue
@@ -130,16 +131,16 @@ class BrowserProject:
         return self._logic_texts[form]
 
 
-def _rows(project: "BrowserProject", record: Mapping[str, Any], record_name: Optional[str] = None) -> List[Tuple[str, str, str, Optional[int]]]:
+def _rows(project: BrowserProject, record: Mapping[str, Any], record_name: str | None = None) -> list[tuple[str, str, str, int | None]]:
     """The record as REDCap's data table holds it: ``(event, variable, value, instance)``. Instance 1 (and a plain row) is stored as NULL
     (None here); a saved form that has no status gets ``0``, as REDCap writes one. The record id is saved in the first event (given ``record_name``)."""
-    rows: List[Tuple[str, str, str, Optional[int]]] = []
+    rows: list[tuple[str, str, str, int | None]] = []
     if record_name and project.primary_key:
         rows.append((project.model.events_or_classic()[0].id, project.primary_key, record_name, None))
 
-    def add(event: str, values: Mapping[str, Any], number: Optional[int]) -> None:
+    def add(event: str, values: Mapping[str, Any], number: int | None) -> None:
         stored_instance = None if number in (None, 1) else number
-        forms_with_data: List[str] = []
+        forms_with_data: list[str] = []
         for variable, value in values.items():
             for item in value if isinstance(value, list) else [value]:
                 if item != "":
@@ -177,15 +178,15 @@ def _display(project: BrowserProject, variable: str, value: str) -> str:
 _VALUE_TAG_IN_CONDITION = re.compile(r"@IF\s*\(.*@(?:DEFAULT|SETVALUE|PREFILL)", re.S | re.IGNORECASE)
 
 
-def _inputs_value_tags_fill(project: BrowserProject, rows: List[Tuple[str, str, str, Optional[int]]], event: str, form: str, number: int,
-                            own: Mapping[str, str]) -> Set[str]:
+def _inputs_value_tags_fill(project: BrowserProject, rows: list[tuple[str, str, str, int | None]], event: str, form: str, number: int,
+                            own: Mapping[str, str]) -> set[str]:
     """The names of the inputs of the page's own form that ``@DEFAULT`` and ``@SETVALUE``/``@PREFILL`` fill as the server draws the page, before its
     JavaScript runs (``DataEntry::renderForm``: ``@SETVALUE`` always, ``@DEFAULT`` only into a blank input of a form that has no saved data, and a tag
     inside ``@IF(...)`` when its condition says so).
 
     The page's inputs are not changed: what they would hold depends on piping the page does not do, so logic reading one of them is declined
     (``BrowserPage.undecided``), not decided on a value the server would have replaced."""
-    filled: Set[str] = set()
+    filled: set[str] = set()
     stored_in_form = any(
         row_event == event and (row_instance if row_instance is not None else 1) == number and variable != project.primary_key
         and variable in project.fields and project.fields[variable].form == form and counts_as_form_data(project.fields[variable])
@@ -210,10 +211,10 @@ def _inputs_value_tags_fill(project: BrowserProject, rows: List[Tuple[str, str, 
     return filled
 
 
-def _register_references(project: BrowserProject, page: BrowserPage, texts: List[Tuple[str, str, str]], event: str, form: str,
-                         instance: Optional[int], current_instance: int, smart: Optional[Mapping[str, str]]) -> Tuple[Dict[Tuple[str, str, int, str], bool], List[str]]:
-    registry: Dict[Tuple[str, str, int, str], bool] = {}  # (event, repeat instrument, instance, field) -> is it on this page
-    referenced: List[str] = []
+def _register_references(project: BrowserProject, page: BrowserPage, texts: list[tuple[str, str, str]], event: str, form: str,
+                         instance: int | None, current_instance: int, smart: Mapping[str, str] | None) -> tuple[dict[tuple[str, str, int, str], bool], list[str]]:
+    registry: dict[tuple[str, str, int, str], bool] = {}  # (event, repeat instrument, instance, field) -> is it on this page
+    referenced: list[str] = []
     for _field, _kind, text in texts:
         for ref in _references(parse_js_logic(text)):
             numbered = page.numbered(ref)
@@ -242,9 +243,9 @@ def _register_references(project: BrowserProject, page: BrowserPage, texts: List
     return registry, referenced
 
 
-def _other_event_fields(project: BrowserProject, instance: Optional[int]) -> Dict[str, List[str]]:
+def _other_event_fields(project: BrowserProject, instance: int | None) -> dict[str, list[str]]:
     """The fields ``Form::addHiddenFieldsOtherEvents`` reads in each other event."""
-    event_fields: Dict[str, List[str]] = {}
+    event_fields: dict[str, list[str]] = {}
     for info in project.fields.values():
         logic = " ".join(part for part in (info.branching, info.calc, info.annotation if (info.branching.strip() or info.calc.strip() or "@CALC" in (info.annotation or "")) else "") if part)  # the SQL selects fields with branching, a calculation or @CALC, and reads their annotation too
         for match in _BRACKET_EVENT_FIELD.finditer(logic):
@@ -255,10 +256,10 @@ def _other_event_fields(project: BrowserProject, instance: Optional[int]) -> Dic
     return event_fields
 
 
-def _own_event_inputs(project: BrowserProject, page: BrowserPage, rows: List[Tuple[str, str, str, Optional[int]]], event: str, form: str,
-                      current_instance: int, texts: List[Tuple[str, str, str]], referenced: List[str], checkbox: Callable[[str], bool]) -> Inputs:
+def _own_event_inputs(project: BrowserProject, page: BrowserPage, rows: list[tuple[str, str, str, int | None]], event: str, form: str,
+                      current_instance: int, texts: list[tuple[str, str, str]], referenced: list[str], checkbox: Callable[[str], bool]) -> Inputs:
     # the page's own event: the form's fields and the fields of other forms its logic reads
-    wanted: List[str] = []
+    wanted: list[str] = []
     hidden_calculations = project.other_form_calculations(form)
     for _field, text in hidden_calculations:
         referenced.extend(ref.name for ref in _references(parse_js_logic(text)) if ref.name in project.fields)
@@ -267,7 +268,7 @@ def _own_event_inputs(project: BrowserProject, page: BrowserPage, rows: List[Tup
         if name in project.fields and name not in wanted and (project.fields[name].form == form or name != project.primary_key):
             wanted.append(name)
     has_repeating = bool(project.repeating_events or project.repeating_forms)
-    element: Dict[str, Any] = {}
+    element: dict[str, Any] = {}
     for row_event, variable, value, row_instance in rows:
         if row_event != event or variable not in wanted:
             continue
@@ -283,7 +284,7 @@ def _own_event_inputs(project: BrowserProject, page: BrowserPage, rows: List[Tup
             element.setdefault(variable, []).append(value)
         else:
             element[variable] = value
-    own: Dict[str, str] = {}
+    own: dict[str, str] = {}
     for name in wanted:
         info = project.fields[name]
         if checkbox(name):
@@ -295,8 +296,8 @@ def _own_event_inputs(project: BrowserProject, page: BrowserPage, rows: List[Tup
     return {"form": own}
 
 
-def _repeating_instance_inputs(project: BrowserProject, record: Mapping[str, Any], inputs: Inputs, registry: Dict[Tuple[str, str, int, str], bool],
-                               event: str, codes: Set[str], checkbox: Callable[[str], bool]) -> None:
+def _repeating_instance_inputs(project: BrowserProject, record: Mapping[str, Any], inputs: Inputs, registry: dict[tuple[str, str, int, str], bool],
+                               event: str, codes: set[str], checkbox: Callable[[str], bool]) -> None:
     # repeating instances of the page's own event (DataEntry::addHiddenFieldsRepeatingInstances)
     instances = record.get("instances") or {}
 
@@ -322,15 +323,15 @@ def _repeating_instance_inputs(project: BrowserProject, record: Mapping[str, Any
             inputs["form"]["%s____I%d" % (name, number)] = _display(project, name, "" if value is None else str(value))
 
 
-def _other_event_inputs(project: BrowserProject, rows: List[Tuple[str, str, str, Optional[int]]], inputs: Inputs,
-                        event_fields: Dict[str, List[str]], registry: Dict[Tuple[str, str, int, str], bool], event: str,
+def _other_event_inputs(project: BrowserProject, rows: list[tuple[str, str, str, int | None]], inputs: Inputs,
+                        event_fields: dict[str, list[str]], registry: dict[tuple[str, str, int, str], bool], event: str,
                         checkbox: Callable[[str], bool]) -> None:
     # other events (Form::addHiddenFieldsOtherEvents)
     for other, these in event_fields.items():
         if other == event:
             continue
-        data: Dict[str, Dict[str, Any]] = {}
-        complete_names: List[str] = []
+        data: dict[str, dict[str, Any]] = {}
+        complete_names: list[str] = []
         for name in these:
             if not checkbox(name):
                 data.setdefault(name, {})[""] = ""
@@ -357,7 +358,7 @@ def _other_event_inputs(project: BrowserProject, rows: List[Tuple[str, str, str,
                 for number in data[complete_name]:
                     data[name].setdefault(number, "")
         html_form = "form__" + other
-        values: Dict[str, str] = {}
+        values: dict[str, str] = {}
         repeating_event = other in project.repeating_events
         for name in these:
             this_form = project.fields[name].form
@@ -402,14 +403,14 @@ def _other_event_inputs(project: BrowserProject, rows: List[Tuple[str, str, str,
         inputs[html_form] = values
 
 
-def build_page(project: BrowserProject, record: Mapping[str, Any], event: str, form: str, instance: Optional[int], *, today: Optional[str] = None,
-               now: Optional[str] = None, smart: Optional[Mapping[str, str]] = None, record_name: Optional[str] = None) -> BrowserPage:
+def build_page(project: BrowserProject, record: Mapping[str, Any], event: str, form: str, instance: int | None, *, today: str | None = None,
+               now: str | None = None, smart: Mapping[str, str] | None = None, record_name: str | None = None) -> BrowserPage:
     """The page REDCap would render for ``record`` at ``event``, ``form`` and ``instance`` (None when the form does not repeat). ``record_name``: the record id,
     which REDCap saves in the first event (a page of the form that holds the id field shows it)."""
     model = project.model
     codes = set(model.missing_codes)
     current_instance = instance or 1
-    saved: Dict[Tuple[str, str], List[int]] = {}
+    saved: dict[tuple[str, str], list[int]] = {}
     for saved_event, forms in (record.get("instances") or {}).items():
         for saved_form, numbered in forms.items():
             saved[(saved_event, saved_form)] = sorted(int(number) for number in numbered)
@@ -435,10 +436,10 @@ def build_page(project: BrowserProject, record: Mapping[str, Any], event: str, f
     return page
 
 
-def evaluate_page(project: BrowserProject, page: BrowserPage) -> List[Dict[str, Any]]:
+def evaluate_page(project: BrowserProject, page: BrowserPage) -> list[dict[str, Any]]:
     """What the page does on load: its calculations in page order, each result written into its field (later logic reads it), then its
     branching. One entry per field: ``{"field", "kind", "status", ...}`` with ``shown`` (branching) or ``value`` (calculation)."""
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     page.undecided = set(page.undecided or ())   # inputs a value tag fills (build_page), then the calculations declined below
     for field, kind, text in project.logic_texts(page.form):
         if kind == "branching":
@@ -464,11 +465,11 @@ class _PipedSmartVariables(dict):
     """The piped smart variables of a page, plus the ones that carry an argument and are built from the page: ``[form-url:<instrument>]``,
     which REDCap writes as ``<base url>redcap_v<version>/DataEntry/index.php?pid=..&page=..&id=..&event_id=..&instance=..`` (checked against REDCap)."""
 
-    def __init__(self, values: Mapping[str, str], record: str, instance: Optional[int], form: str = "", in_repeating_event: bool = False) -> None:
+    def __init__(self, values: Mapping[str, str], record: str, instance: int | None, form: str = "", in_repeating_event: bool = False) -> None:
         super().__init__(values)
         self._record, self._instance, self._form, self._in_repeating_event = record, instance, form, in_repeating_event
 
-    def _form_url(self, name: str) -> Optional[str]:
+    def _form_url(self, name: str) -> str | None:
         if not name.startswith("form-url:"):
             return None
         base, version, pid, event_id = (dict.get(self, key, "") for key in ("redcap-base-url", "redcap-version", "project-id", "event-id"))
@@ -504,15 +505,15 @@ class _PipedSmartVariables(dict):
 NUMERIC_ENVIRONMENT = frozenset({"project-id", "event-id", "is-form", "is-survey", "event-number"})
 
 
-def piped_environment(environment: Optional[Mapping[str, str]]) -> Dict[str, str]:
+def piped_environment(environment: Mapping[str, str] | None) -> dict[str, str]:
     """``environment`` as the page holds it: plain values (``{"user-name": "alice", "project-id": "12"}``) become the text REDCap pipes, a text
     quoted (``'alice'``) and a number bare (``12``). The one conversion for the engine's constructor values and for each call's, so both are
     written plain; a value already quoted would be quoted twice, so callers pass plain values only."""
     return {name: value if name in NUMERIC_ENVIRONMENT else "'" + value + "'" for name, value in (environment or {}).items()}
 
 
-def piped_smart(project: BrowserProject, record_name: str, event: str, form: str, instance: Optional[int], saved: Mapping[Tuple[str, str], List[int]],
-                environment: Optional[Mapping[str, str]] = None) -> Mapping[str, str]:
+def piped_smart(project: BrowserProject, record_name: str, event: str, form: str, instance: int | None, saved: Mapping[tuple[str, str], list[int]],
+                environment: Mapping[str, str] | None = None) -> Mapping[str, str]:
     """The smart variables REDCap's server pipes into logic before the page runs, as the text it substitutes (a string quoted, a number
     bare). What depends on where REDCap runs (``user-name``, ``project-id``, ``redcap-version``, ``is-form``, ``is-survey``,
     ``record-dag-name``, ``event-id``) comes from ``environment`` as already written (``'unit-test-user'``, ``1``: ``piped_environment`` makes
@@ -542,7 +543,7 @@ def piped_smart(project: BrowserProject, record_name: str, event: str, form: str
         found = neighbour_event(model, here, name) if known_event else None
         return quote(event_label_of(found)) if found else "''"
 
-    result: Dict[str, str] = {
+    result: dict[str, str] = {
         "event-name": quote(here.id), "event-label": quote(event_label_of(here)), "arm-label": quote(here.arm_name), "arm-number": quote(here.arm),
         "record-name": quote(record_name), "instrument-name": quote(form), "instrument-label": quote(model.form_labels.get(form, form)),
         **{name: neighbour_name(name) for name in ("first-event-name", "last-event-name", "previous-event-name", "next-event-name")},

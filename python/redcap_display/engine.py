@@ -10,7 +10,8 @@ from __future__ import annotations
 import itertools
 import json
 import re
-from typing import Any, Dict, Mapping, Optional, Union
+from typing import Any
+from collections.abc import Mapping
 
 from .browser_page import BrowserProject, build_page, evaluate_page, piped_environment, piped_smart
 from .logic import INSTANCE_NAMES, _parse_injected_now, _parse_injected_today
@@ -20,7 +21,7 @@ from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityO
 _HYPHENATED_SMART = re.compile(r"\[([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?::[^\]]*)?\]")   # ``[user-name]``, ``[form-url:demo]``
 
 
-def _info_to_json(info: VisibilityInfo) -> Dict[str, Any]:
+def _info_to_json(info: VisibilityInfo) -> dict[str, Any]:
     return {
         "state": info.state,
         "reasons": list(info.reasons),
@@ -32,16 +33,16 @@ def _info_to_json(info: VisibilityInfo) -> Dict[str, Any]:
     }
 
 
-def _under_classic_event(by_event: Mapping[str, Any]) -> Dict[str, Any]:
+def _under_classic_event(by_event: Mapping[str, Any]) -> dict[str, Any]:
     """``by_event`` with what is kept under ``""`` (no event) moved under ``event_1_arm_1``, the event of a project that has none; what is already
     under that name wins."""
-    moved: Dict[str, Any] = {key: value for key, value in by_event.items() if key != ""}
+    moved: dict[str, Any] = {key: value for key, value in by_event.items() if key != ""}
     if "" in by_event:
         moved[CLASSIC_EVENT_NAME] = {**by_event[""], **moved.get(CLASSIC_EVENT_NAME, {})}
     return moved
 
 
-def _both_classic_keys(by_event: Mapping[str, Any], what: str) -> Dict[str, Any]:
+def _both_classic_keys(by_event: Mapping[str, Any], what: str) -> dict[str, Any]:
     """``by_event`` for a project without events, where ``""`` (no event) and ``event_1_arm_1`` name the same one event: both keys hold the union of
     the two, so a reader that looks under either finds everything. Entries present under both with different content are a contradiction, and raise
     ``ValueError`` (a caller giving both keys means one of them to win, and the engine does not guess which). Smart-variable entries (``[name]``) are
@@ -80,7 +81,7 @@ def _refuse_metadata_without_validation_or_codes(project: Mapping[str, Any]) -> 
 class Engine:
     """Visibility for one project. ``parsed`` is the ``ParsedODM`` that ``src/lib/parser.ts`` produces, as a dict or JSON text."""
 
-    def __init__(self, parsed: Union[str, Mapping[str, Any]], environment: Optional[Mapping[str, str]] = None) -> None:
+    def __init__(self, parsed: str | Mapping[str, Any], environment: Mapping[str, str] | None = None) -> None:
         """``environment`` is set once for the installation: the smart variables that identify it (``{"user-name": "alice", "project-id": "12",
         "redcap-version": "16.0.56", ...}``, plain values, as ``environment`` in ``evaluate_browser``). Anything also given in a call wins.
 
@@ -90,7 +91,7 @@ class Engine:
         _refuse_metadata_without_validation_or_codes(project)
         self._model = build_model(project)
         self._environment = dict(environment or {})
-        self._browser_project: Optional[Any] = None   # the page's view of the model, built on the first ``evaluate_browser``
+        self._browser_project: Any | None = None   # the page's view of the model, built on the first ``evaluate_browser``
 
     def _forms_of_event(self, event: str, info: Any) -> list:
         """The forms of an event; a project without events (``events: []``) has every form, under event ``""``."""
@@ -98,10 +99,10 @@ class Engine:
             return list(info.forms)
         return [] if self._model.events else self._model.classic_event().forms
 
-    def _instances_for_evaluate(self, instances: Mapping[str, Any]) -> Dict[str, Any]:
+    def _instances_for_evaluate(self, instances: Mapping[str, Any]) -> dict[str, Any]:
         """``{event: {form: {instance: {variable: value}}}}`` as ``evaluate`` reads it: one entry per form. Form ``""`` (every form of a
         repeating event) is spread over the event's forms, and an entry under a form's own name wins."""
-        normalised: Dict[str, Any] = {}
+        normalised: dict[str, Any] = {}
         for event, forms in instances.items():
             definition = self._model.event(event)
             spread = dict(forms)
@@ -112,16 +113,16 @@ class Engine:
             normalised[event] = spread
         return normalised
 
-    def _instances_for_browser(self, instances: Mapping[str, Any]) -> Dict[str, Any]:
+    def _instances_for_browser(self, instances: Mapping[str, Any]) -> dict[str, Any]:
         """The same shape as ``evaluate_browser`` reads it: a repeating event's instances under form ``""`` (the instances of its forms share their
         numbers, so per-form entries are merged into one)."""
-        normalised: Dict[str, Any] = {}
+        normalised: dict[str, Any] = {}
         for event, forms in instances.items():
             definition = self._model.event(event)
             if definition is None or not definition.repeating or set(forms) <= {""}:
                 normalised[event] = dict(forms)
                 continue
-            merged: Dict[str, Dict[str, Any]] = {}
+            merged: dict[str, dict[str, Any]] = {}
             for _form, numbered in forms.items():
                 for number, values in numbered.items():
                     merged.setdefault(str(number), {}).update(values)
@@ -131,7 +132,7 @@ class Engine:
             normalised[event] = {"": merged}
         return normalised
 
-    def _run(self, context: Union[str, Mapping[str, Any]]) -> VisibilityOutcome:
+    def _run(self, context: str | Mapping[str, Any]) -> VisibilityOutcome:
         data = json.loads(context) if isinstance(context, str) else context
         if self._environment:
             event_values = data.get("values", {})
@@ -161,7 +162,7 @@ class Engine:
             ),
         )
 
-    def evaluate(self, context: Union[str, Mapping[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    def evaluate(self, context: str | Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         """``context`` is ``{"values": {event: {variable: value}}, "mode": "form"|"survey", "event": id|null, "today": "YYYY-MM-DD"}``.
 
         ``today`` is optional and is what ``"today"`` means in logic; without it the system clock's local date is used.
@@ -179,7 +180,7 @@ class Engine:
         """
         return self.evaluate_full(context)["results"]
 
-    def evaluate_full(self, context: Union[str, Mapping[str, Any]]) -> Dict[str, Any]:
+    def evaluate_full(self, context: str | Mapping[str, Any]) -> dict[str, Any]:
         """What ``evaluate`` returns, as ``results``, plus ``blank``: the fields the evaluation treated as blank (sorted), and
         ``derived``: the value of each calculated or defaulted field that came from its inputs, by variable, in the viewed event, and
         ``parts``: for each condition judged in the viewed event (by its text), its top-level ``and`` / ``or`` parts as
@@ -195,11 +196,11 @@ class Engine:
             "declined": dict(outcome.declined),
         }
 
-    def evaluate_json(self, context: Union[str, Mapping[str, Any]]) -> str:
+    def evaluate_json(self, context: str | Mapping[str, Any]) -> str:
         """``evaluate_full`` as JSON text, the one call the browser makes across the bridge."""
         return json.dumps(self.evaluate_full(context))
 
-    def evaluate_browser(self, context: Union[str, Mapping[str, Any]]) -> Dict[str, Any]:
+    def evaluate_browser(self, context: str | Mapping[str, Any]) -> dict[str, Any]:
         """What REDCap's data entry *page* does with the record's logic (JavaScript semantics, see ``browser.py``), for every form of one event.
 
         ``context``: ``{"event": id, "record": name, "values": {event: {variable: value}}, "instances": {...}, "today": "YYYY-MM-DD",
@@ -238,7 +239,7 @@ class Engine:
         now = data.get("now") or None
         if now is not None:
             _parse_injected_now(now)
-        pages: Dict[str, Any] = {}
+        pages: dict[str, Any] = {}
         info = self._model.event(event)
         for form in self._forms_of_event(event, info):
             repeats = project.is_repeating(event, form)

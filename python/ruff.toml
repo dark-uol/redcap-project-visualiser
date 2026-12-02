@@ -4,12 +4,7 @@ line-length = 200
 [lint]
 select = ["F", "E9", "B", "UP", "SIM"]
 ignore = [
-    "UP006",  # Large existing typing-annotation migration.
-    "UP007",  # Large existing union-annotation migration.
     "UP031",  # Large existing printf-formatting migration.
-    "UP035",  # Large existing deprecated-typing-import migration.
-    "UP037",  # Large existing quoted-annotation migration.
-    "UP045",  # Large existing optional-annotation migration.
     "SIM108",  # Existing rewrites are marked unsafe and span protected files.
 ]
 

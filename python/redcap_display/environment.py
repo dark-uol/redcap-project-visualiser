@@ -10,7 +10,8 @@ import json
 import urllib.parse
 import urllib.request
 import warnings
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any
+from collections.abc import Callable, Mapping
 
 Post = Callable[[str, Mapping[str, str]], Any]
 
@@ -25,7 +26,7 @@ def _post_json(url: str, fields: Mapping[str, str]) -> Any:
         return text.strip()   # the version call answers plain text
 
 
-def environment_from_api(url: str, token: str, post: Optional[Post] = None, username: Optional[str] = None) -> Dict[str, Any]:
+def environment_from_api(url: str, token: str, post: Post | None = None, username: str | None = None) -> dict[str, Any]:
     """``{"environment": {...}, "event_ids": {unique event name: id}}`` for the project the token belongs to.
 
     ``environment`` goes to ``Engine(parsed, environment=...)``; ``event_ids`` (REDCap's numeric id of each event, for ``[event-id]``) is returned
@@ -35,8 +36,8 @@ def environment_from_api(url: str, token: str, post: Optional[Post] = None, user
     project = ask(url, {"token": token, "content": "project"}) or {}
     me = ask(url, {"token": token, "content": "user"}) or []
     version = ask(url, {"token": token, "content": "version"})
-    events: List[Mapping[str, Any]] = ask(url, {"token": token, "content": "event"}) or []
-    environment: Dict[str, str] = {}
+    events: list[Mapping[str, Any]] = ask(url, {"token": token, "content": "event"}) or []
+    environment: dict[str, str] = {}
     base = url.rstrip("/")
     if base.endswith("/api"):
         environment["redcap-base-url"] = base[: -len("api")]   # the API lives at <base url>api/; REDCap pipes the base url with its trailing slash

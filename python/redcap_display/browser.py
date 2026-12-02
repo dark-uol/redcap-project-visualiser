@@ -20,7 +20,8 @@ import re
 import struct
 from dataclasses import dataclass
 from decimal import Context, Decimal, ROUND_HALF_UP
-from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import NamedTuple
+from collections.abc import Callable
 
 from .logic import (
     LogicFieldRef,
@@ -80,14 +81,14 @@ class _JsUndefinedName:
 class _Grouped:
     """A field written in parentheses: REDCap's textual blank rewrite (``= ''`` -> ``= 'NaN'``) does not see through them."""
 
-    field: "_Field"
+    field: _Field
 
 
 class _JsParser(_Parser):
     """The grammar the page's JavaScript has: ``==`` and chains of comparisons (left to right), a sign or ``!`` before anything (``!`` binds
     tighter than a comparison), ``not(…)`` as a call (which the page does not define), and ``(x)^(y)`` as ``Math.pow``."""
 
-    def _parse_not(self) -> "_Binary":  # `!` is a unary operator here, so the base class's `not` level goes straight to equality
+    def _parse_not(self) -> _Binary:  # `!` is a unary operator here, so the base class's `not` level goes straight to equality
         return self._parse_equality()  # type: ignore[return-value]
 
     def _parse_equality(self):
@@ -176,8 +177,8 @@ def _starts_number(text: str, position: int) -> bool:
 def scan_literals(text: str) -> _LiteralScan:
     """Reads number literals as JavaScript does (outside strings and ``[…]`` references), since the server's tokenizer takes ``0x10`` for
     ``0`` and ``x10`` and ``010`` for ten. What the page does with each is in ``_LiteralScan``."""
-    out: List[str] = []
-    string_pieces: Set[int] = set()  # indices into ``out`` of the quoted strings, whose contents the ``++``/``--`` check must not read
+    out: list[str] = []
+    string_pieces: set[int] = set()  # indices into ``out`` of the quoted strings, whose contents the ``++``/``--`` check must not read
     position, length = 0, len(text)
     syntax_error = legacy_octal = signed_exponent = undecided = False
     previous_was_number = False
@@ -532,9 +533,9 @@ def _is_skipped(argument: JsValue) -> bool:
     )
 
 
-def _usable_numbers(arguments: List[JsValue]):
+def _usable_numbers(arguments: list[JsValue]):
     """The numeric arguments, or ``None`` when one is neither a number nor skippable (min, max, median, stdev return 'NaN' then)."""
-    numbers: List[JsValue] = []
+    numbers: list[JsValue] = []
     for argument in arguments:
         if _is_counted_number(argument):
             numbers.append(argument)
@@ -543,7 +544,7 @@ def _usable_numbers(arguments: List[JsValue]):
     return numbers
 
 
-def _minimum_or_maximum(name: str, arguments: List[JsValue]) -> JsValue:
+def _minimum_or_maximum(name: str, arguments: list[JsValue]) -> JsValue:
     numbers = _usable_numbers(arguments)
     if numbers is None:
         return "NaN"
@@ -553,7 +554,7 @@ def _minimum_or_maximum(name: str, arguments: List[JsValue]) -> JsValue:
     return min(values) if name == "min" else max(values)
 
 
-def _sum_of(arguments: List[JsValue]) -> JsValue:
+def _sum_of(arguments: list[JsValue]) -> JsValue:
     total, used = 0.0, False
     for argument in arguments:
         if _is_counted_number(argument):
@@ -562,7 +563,7 @@ def _sum_of(arguments: List[JsValue]) -> JsValue:
     return total if used else "NaN"
 
 
-def _mean_of(arguments: List[JsValue]) -> JsValue:
+def _mean_of(arguments: list[JsValue]) -> JsValue:
     total, count = 0.0, len(arguments)
     for argument in arguments:
         if _is_counted_number(argument):
@@ -574,7 +575,7 @@ def _mean_of(arguments: List[JsValue]) -> JsValue:
     return _divide(total, float(count))
 
 
-def _median_of(arguments: List[JsValue]) -> JsValue:
+def _median_of(arguments: list[JsValue]) -> JsValue:
     numbers = _usable_numbers(arguments)
     if numbers is None:
         return "NaN"
@@ -588,7 +589,7 @@ def _median_of(arguments: List[JsValue]) -> JsValue:
     return ordered[half]
 
 
-def _standard_deviation_of(arguments: List[JsValue]) -> JsValue:
+def _standard_deviation_of(arguments: list[JsValue]) -> JsValue:
     numbers = _usable_numbers(arguments)
     if numbers is None or not numbers:
         return "NaN"
@@ -630,18 +631,18 @@ def _substring(text: str, start: JsValue, length: JsValue) -> str:
     return _utf16_slice(text, begin, int(to_number(length)))
 
 
-def _concatenate(arguments: List[JsValue]) -> str:
+def _concatenate(arguments: list[JsValue]) -> str:
     return "".join("" if argument == "NaN" and isinstance(argument, str) else to_text(argument) for argument in arguments)
 
 
-def _concatenate_with_separator(arguments: List[JsValue]) -> str:
+def _concatenate_with_separator(arguments: list[JsValue]) -> str:
     if not arguments:
         return ""
     separator = to_text(arguments[0])
     return separator.join(to_text(item) for item in arguments[1:] if not (isinstance(item, str) and item in ("", "NaN")))
 
 
-def _modulo(arguments: List[JsValue]) -> JsValue:
+def _modulo(arguments: list[JsValue]) -> JsValue:
     if len(arguments) != 2 or not _is_integer(arguments[0]) or not _is_integer(arguments[1]):
         return "NaN"
     dividend, divisor = int(parse_float(arguments[0])), int(parse_float(arguments[1]))
@@ -692,7 +693,7 @@ def _utc_milliseconds(year: float, month_index: float, day: float, seconds: JsVa
     return (days * 86400 + second) * 1000
 
 
-def _time_to_seconds(time: Optional[str]) -> JsValue:
+def _time_to_seconds(time: str | None) -> JsValue:
     if time is None or ":" not in time:
         return "NaN"
     parts = time.split(":")
@@ -708,7 +709,7 @@ def _second_diff(first: JsValue, second: JsValue, unit: str, signed: bool) -> Js
     return "NaN" if seconds_per_unit is None else seconds / seconds_per_unit
 
 
-def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsValue, signed: JsValue, page: "BrowserPage") -> JsValue:
+def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsValue, signed: JsValue, page: BrowserPage) -> JsValue:
     """base.js ``datediff`` (dates as the page shows them: the field's own format)."""
     if unit is None:
         return None  # alert(), returns undefined
@@ -847,7 +848,7 @@ def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsVal
         seconds2 = _time_to_seconds(parts2[1] if len(parts2) > 1 else None)
     first_parts, second_parts = d1.split("-"), d2.split("-")
 
-    def part(parts: List[str], index: int) -> float:
+    def part(parts: list[str], index: int) -> float:
         return _parse_int(parts[index]) if index < len(parts) else math.nan
 
     if date_format == "ymd":
@@ -872,7 +873,7 @@ def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsVal
 _YMD_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}(?::\d{2})?)?")
 
 
-def _datediff_call(node: "_Call", page: "BrowserPage", evaluate_node: Callable) -> JsValue:
+def _datediff_call(node: _Call, page: BrowserPage, evaluate_node: Callable) -> JsValue:
     """``datediff(...)`` as ``formatLogicToJS`` leaves it: with the field's date format added as the format argument (and a literal
     ``YYYY-MM-DD`` date rewritten into that format) when the field is mdy or dmy and the equation names no format."""
     arguments = list(node.args)
@@ -931,7 +932,7 @@ def _date_to_ymd(raw: str, validation: str) -> str:
     return parts[2] + "-" + parts[1] + "-" + parts[0] + time
 
 
-def _element_as_ymd(raw: str, validation: Optional[str]) -> str:
+def _element_as_ymd(raw: str, validation: str | None) -> str:
     """base.js ``convertDateToYMD`` of an input element; an input without a format attribute is returned as an object, which the callers cannot use."""
     if not validation:
         raise JsError("element has no fv")
@@ -940,7 +941,7 @@ def _element_as_ymd(raw: str, validation: Optional[str]) -> str:
     return raw
 
 
-def _date_part(kind: str, source_text: Optional[str], raw: Optional[str], validation: Optional[str], today: Optional[str]) -> str:
+def _date_part(kind: str, source_text: str | None, raw: str | None, validation: str | None, today: str | None) -> str:
     """base.js ``yearRC`` / ``monthRC`` / ``dayRC`` (the argument is the input element, or a text literal)."""
     if source_text is not None:
         if source_text.lower() in ("now", "today"):
@@ -973,7 +974,7 @@ class _Moment(NamedTuple):
     second: int
 
 
-def _javascript_date_seconds(year: int, month: int, day: int, hour: int, minute: int, second: int) -> Optional[int]:
+def _javascript_date_seconds(year: int, month: int, day: int, hour: int, minute: int, second: int) -> int | None:
     """Seconds since 1970 (UTC) of what V8's ``Date`` makes of a year-month-day and clock time it reads field by field: a month 1-12, a day 1-31 that
     rolls over into the next month (``2020-02-30`` is 1 March), an hour 0-24 (24 only as ``24:00:00``, the next midnight), a minute and second 0-59.
     Anything else is an Invalid Date (None). The year is taken literally; the caller decides about two-digit years."""
@@ -1027,7 +1028,7 @@ def _local_weekday(text: str) -> JsValue:
     return float((seconds // 86400 + 4) % 7 or 7)
 
 
-def _calcdate(arguments: List[JsValue], page: "BrowserPage") -> JsValue:
+def _calcdate(arguments: list[JsValue], page: BrowserPage) -> JsValue:
     """base.js ``calcdate(d1, offset, unit, dateformat, datatype_return, dateformat_return)`` (the page builds the last three itself)."""
 
     padded = list(arguments) + [None] * (6 - len(arguments))
@@ -1127,40 +1128,40 @@ def _calcdate(arguments: List[JsValue], page: "BrowserPage") -> JsValue:
     return result + " %02d:%02d" % (moved.hour, moved.minute)
 
 
-def _nth_argument(arguments: List[JsValue], index: int) -> JsValue:
+def _nth_argument(arguments: list[JsValue], index: int) -> JsValue:
     return arguments[index] if len(arguments) > index else None
 
 
-def _function_is_number(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_is_number(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _is_number_text(_nth_argument(arguments, 0))
 
 
-def _function_contains(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_contains(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _stripos(_nth_argument(arguments, 0), _nth_argument(arguments, 1)) != -1
 
 
-def _function_not_contain(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_not_contain(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _stripos(_nth_argument(arguments, 0), _nth_argument(arguments, 1)) == -1
 
 
-def _function_starts_with(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_starts_with(arguments: list[JsValue], codes: set[str]) -> JsValue:
     first, second = _nth_argument(arguments, 0), _nth_argument(arguments, 1)
     return to_text(second) == "" or _stripos(first, second) == 0
 
 
-def _function_ends_with(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_ends_with(arguments: list[JsValue], codes: set[str]) -> JsValue:
     haystack, needle = _must_be_text(_nth_argument(arguments, 0)), _must_be_text(_nth_argument(arguments, 1))
     return needle == "" or _stripos(haystack[::-1], needle[::-1]) == 0
 
 
-def _function_replace_text(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_replace_text(arguments: list[JsValue], codes: set[str]) -> JsValue:
     replacement = to_text(_nth_argument(arguments, 2))
     if "$" in replacement:
         raise Unknown("replace_text with $")
     return _must_be_text(_nth_argument(arguments, 0)).replace(to_text(_nth_argument(arguments, 1)), replacement)
 
 
-def _function_exponential(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_exponential(arguments: list[JsValue], codes: set[str]) -> JsValue:
     first = _nth_argument(arguments, 0)
     if is_nan(first):
         return "NaN"
@@ -1170,7 +1171,7 @@ def _function_exponential(arguments: List[JsValue], codes: Set[str]) -> JsValue:
         return math.inf
 
 
-def _function_log(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_log(arguments: list[JsValue], codes: set[str]) -> JsValue:
     first, second = _nth_argument(arguments, 0), _nth_argument(arguments, 1)
     if first is None:
         return "NaN"
@@ -1181,11 +1182,11 @@ def _function_log(arguments: List[JsValue], codes: Set[str]) -> JsValue:
     return _divide(natural, base_log)
 
 
-def _function_pow(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_pow(arguments: list[JsValue], codes: set[str]) -> JsValue:
     raise JsError("pow is not defined")
 
 
-def _function_is_missing_code(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_is_missing_code(arguments: list[JsValue], codes: set[str]) -> JsValue:
     first = _nth_argument(arguments, 0)
     if first is None:
         return False
@@ -1193,7 +1194,7 @@ def _function_is_missing_code(arguments: List[JsValue], codes: Set[str]) -> JsVa
     return text != "" and bool(codes) and text in codes
 
 
-def _function_is_blank_or_missing_code(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_is_blank_or_missing_code(arguments: list[JsValue], codes: set[str]) -> JsValue:
     first = _nth_argument(arguments, 0)
     if first is None:
         return True
@@ -1201,12 +1202,12 @@ def _function_is_blank_or_missing_code(arguments: List[JsValue], codes: Set[str]
     return text == "" or (bool(codes) and text in codes)
 
 
-def _function_is_blank_not_missing_code(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_is_blank_not_missing_code(arguments: list[JsValue], codes: set[str]) -> JsValue:
     first = _nth_argument(arguments, 0)
     return True if first is None else to_text(first) == ""
 
 
-def _function_has_missing_code(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_has_missing_code(arguments: list[JsValue], codes: set[str]) -> JsValue:
     first = _nth_argument(arguments, 0)
     if first is None:
         return False
@@ -1215,103 +1216,103 @@ def _function_has_missing_code(arguments: List[JsValue], codes: Set[str]) -> JsV
     return text != "" and bool(codes) and text in codes and any(text == piece for piece in wanted)
 
 
-def _function_round(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_round(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _round_family("round", _nth_argument(arguments, 0), _nth_argument(arguments, 1))
 
 
-def _function_round_up(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_round_up(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _round_family("roundup", _nth_argument(arguments, 0), _nth_argument(arguments, 1))
 
 
-def _function_round_down(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_round_down(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _round_family("rounddown", _nth_argument(arguments, 0), _nth_argument(arguments, 1))
 
 
-def _function_abs(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_abs(arguments: list[JsValue], codes: set[str]) -> JsValue:
     first = _nth_argument(arguments, 0)
     return abs(to_number(first)) if is_numeric(first) else "NaN"
 
 
-def _function_min(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_min(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _minimum_or_maximum("min", arguments)
 
 
-def _function_max(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_max(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _minimum_or_maximum("max", arguments)
 
 
-def _function_sum(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_sum(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _sum_of(arguments)
 
 
-def _function_mean(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_mean(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _mean_of(arguments)
 
 
-def _function_median(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_median(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _median_of(arguments)
 
 
-def _function_stdev(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_stdev(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _standard_deviation_of(arguments)
 
 
-def _function_length(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_length(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return float(_utf16_length(to_text(_nth_argument(arguments, 0))))
 
 
-def _function_concat(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_concat(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _concatenate(arguments)
 
 
-def _function_concat_ws(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_concat_ws(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _concatenate_with_separator(arguments)
 
 
-def _function_upper(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_upper(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return to_text(_nth_argument(arguments, 0)).upper()
 
 
-def _function_lower(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_lower(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return to_text(_nth_argument(arguments, 0)).lower()
 
 
-def _function_trim(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_trim(arguments: list[JsValue], codes: set[str]) -> JsValue:
     text = to_text(_nth_argument(arguments, 0))
     return "" if text == "" else text.strip(_JS_SPACE)
 
 
-def _function_left(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_left(arguments: list[JsValue], codes: set[str]) -> JsValue:
     text, second = to_text(_nth_argument(arguments, 0)), _nth_argument(arguments, 1)
     return "" if not _is_integer(second) or to_number(second) < 1 else _substring(text, 1.0, second)
 
 
-def _function_right(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_right(arguments: list[JsValue], codes: set[str]) -> JsValue:
     text, second = to_text(_nth_argument(arguments, 0)), _nth_argument(arguments, 1)
     if not _is_integer(second) or to_number(second) < 1 or to_number(second) > _utf16_length(text):
         return ""
     return _substring(text, float(_utf16_length(text) + 1 - int(to_number(second))), second)
 
 
-def _function_mid(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_mid(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _substring(to_text(_nth_argument(arguments, 0)), _nth_argument(arguments, 1), _nth_argument(arguments, 2))
 
 
-def _function_find(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_find(arguments: list[JsValue], codes: set[str]) -> JsValue:
     haystack, needle = to_text(_nth_argument(arguments, 1)).lower(), to_text(_nth_argument(arguments, 0)).lower()
     position = haystack.find(needle)
     return float(0 if position < 0 else _utf16_length(haystack[:position]) + 1)
 
 
-def _function_is_integer(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_is_integer(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _is_integer(_nth_argument(arguments, 0))
 
 
-def _function_mod(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_mod(arguments: list[JsValue], codes: set[str]) -> JsValue:
     return _modulo(arguments)
 
 
-def _function_sqrt(arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function_sqrt(arguments: list[JsValue], codes: set[str]) -> JsValue:
     # formatLogicToJS writes sqrt(x) as Math.pow(x, 0.5)
     try:
         return math.pow(to_number(_nth_argument(arguments, 0)), 0.5)
@@ -1321,7 +1322,7 @@ def _function_sqrt(arguments: List[JsValue], codes: Set[str]) -> JsValue:
         return math.inf
 
 
-_FUNCTION_HANDLERS: Dict[str, Callable[[List[JsValue], Set[str]], JsValue]] = {
+_FUNCTION_HANDLERS: dict[str, Callable[[list[JsValue], set[str]], JsValue]] = {
     "isnumber": _function_is_number,
     "contains": _function_contains,
     "not_contain": _function_not_contain,
@@ -1361,7 +1362,7 @@ _FUNCTION_HANDLERS: Dict[str, Callable[[List[JsValue], Set[str]], JsValue]] = {
 }
 
 
-def _function(name: str, arguments: List[JsValue], codes: Set[str]) -> JsValue:
+def _function(name: str, arguments: list[JsValue], codes: set[str]) -> JsValue:
     handler = _FUNCTION_HANDLERS.get(name)
     if handler is None:
         raise Unknown(name)
@@ -1376,7 +1377,7 @@ _FUNCTION_NAMES = frozenset(_FUNCTION_HANDLERS)
 # ---------------------------------------------------------------------------
 
 
-def chk_null(value: str, missing_codes: Set[str]) -> JsValue:
+def chk_null(value: str, missing_codes: set[str]) -> JsValue:
     """base.js ``chkNull``: a number, or the text 'NaN' (a missing data code is returned as it is)."""
     text = value
     if is_numeric(text.replace(",", ".", 1)):
@@ -1396,7 +1397,7 @@ class BrowserField:
     form: str
     type: str = "text"
     validation: str = ""
-    codes: Tuple[str, ...] = ()
+    codes: tuple[str, ...] = ()
 
 
 @dataclass
@@ -1407,31 +1408,31 @@ class BrowserPage:
     event: str
     form: str
     instance: int
-    inputs: Dict[str, Dict[str, str]]
-    fields: Dict[str, BrowserField]
+    inputs: dict[str, dict[str, str]]
+    fields: dict[str, BrowserField]
     #: (event, form) pairs that repeat, and events that repeat as a whole.
-    repeating_forms: Set[Tuple[str, str]]
-    repeating_events: Set[str]
+    repeating_forms: set[tuple[str, str]]
+    repeating_events: set[str]
     #: Events in which each form is used.
-    events_of_form: Dict[str, Set[str]]
-    missing_codes: Set[str]
+    events_of_form: dict[str, set[str]]
+    missing_codes: set[str]
     #: ``calculation`` for a calculated field, else branching.
     mode: str = "branching"
     #: What REDCap's server pipes into the logic for a smart variable before the page runs, as the text it substitutes (``'baseline_arm_1'``,
     #: ``1``, or the token itself when it is not piped). The caller supplies it (as the server's own lookup does for ``logic.py``).
-    smart: Optional[Dict[str, str]] = None
+    smart: dict[str, str] | None = None
     #: The date ``today`` means (``YYYY-MM-DD``) and ``now`` (``YYYY-MM-DD HH:MM:SS``); the page reads them from the server's clock.
-    today: Optional[str] = None
-    now: Optional[str] = None
+    today: str | None = None
+    now: str | None = None
     #: Saved instances of repeating forms and events, keyed by (event, form), form being '' for a repeating event; resolves
     #: ``[x][first-instance]`` and ``[x][last-instance]``.
-    saved_instances: Optional[Dict[Tuple[str, str], List[int]]] = None
+    saved_instances: dict[tuple[str, str], list[int]] | None = None
     #: Inputs of calculated fields whose result this module could not decide: reading one is unknown, not stale.
-    undecided: Optional[Set[str]] = None
+    undecided: set[str] | None = None
     #: Is the project longitudinal (does it define events)? ``None``: not known, taken from ``events_of_form`` (see ``strips_current_instance``).
-    longitudinal: Optional[bool] = None
+    longitudinal: bool | None = None
 
-    def unpiped_digit_names(self, text: str) -> List[str]:
+    def unpiped_digit_names(self, text: str) -> list[str]:
         """Bracketed names in the logic that the server leaves unpiped (the smart dictionary holds them as themselves) and that contain a
         ``-`` before a digit, as ``[event-1]``."""
         if not self.smart:
@@ -1485,11 +1486,11 @@ class BrowserPage:
                 return True
         return False
 
-    def input_name(self, ref: LogicFieldRef) -> Tuple[str, str]:
+    def input_name(self, ref: LogicFieldRef) -> tuple[str, str]:
         """The HTML form and input name ``LogicTester::replaceInstanceCallback`` gives a reference."""
         field = self.fields.get(ref.name)
         event = ref.event or self.event
-        instance: Optional[str] = ref.instance if ref.instance.isascii() and ref.instance.isdecimal() else None
+        instance: str | None = ref.instance if ref.instance.isascii() and ref.instance.isdecimal() else None
         if ref.instance and instance is None:
             raise Unknown("instance " + ref.instance)  # smart instance names are piped by the server before the page runs
         form_of_field = field.form if field else ""
@@ -1550,7 +1551,7 @@ class BrowserPage:
 # ---------------------------------------------------------------------------
 
 
-def _is_blank_literal(node, page: Optional[BrowserPage] = None) -> bool:
+def _is_blank_literal(node, page: BrowserPage | None = None) -> bool:
     """The literal ``''``, or (given the page) a reference the server's piping replaced by one."""
     if isinstance(node, _Field) and page is not None:
         return page.piped_as_blank_literal(node.ref)
@@ -1596,7 +1597,7 @@ def _comparison(node: _Binary, page: BrowserPage, evaluate: Callable) -> JsValue
     return relational(operator, left_value, right_value)
 
 
-def _date_part_call(node: "_Call", page: BrowserPage) -> JsValue:
+def _date_part_call(node: _Call, page: BrowserPage) -> JsValue:
     if len(node.args) != 1 or not isinstance(node.args[0], (_Field, _Text)):
         raise Unknown(node.name + " of an expression")
     argument = node.args[0]
@@ -1609,7 +1610,7 @@ def _date_part_call(node: "_Call", page: BrowserPage) -> JsValue:
     return _date_part(node.name, None, raw, (field.validation if field else "") or None, page.today)
 
 
-def _day_of_the_week_call(node: "_Call", page: BrowserPage) -> JsValue:
+def _day_of_the_week_call(node: _Call, page: BrowserPage) -> JsValue:
     if not node.args or len(node.args) > 2 or not isinstance(node.args[0], (_Field, _Text)):
         raise Unknown("dayoftheweek arguments")
     first = node.args[0]
@@ -1630,7 +1631,7 @@ def _day_of_the_week_call(node: "_Call", page: BrowserPage) -> JsValue:
     return _local_weekday(text)
 
 
-def _missing_code_function_call(node: "_Call", page: BrowserPage) -> JsValue:
+def _missing_code_function_call(node: _Call, page: BrowserPage) -> JsValue:
     if node.name not in _FUNCTION_NAMES:
         raise Unknown(node.name)
     raw_first = node.name in ("ismissingcode", "isblankormissingcode", "isblanknotmissingcode") or (node.name == "hasmissingcode" and len(node.args) == 1)
@@ -1643,7 +1644,7 @@ def _missing_code_function_call(node: "_Call", page: BrowserPage) -> JsValue:
     return _function(node.name, arguments, page.missing_codes)
 
 
-def _evaluate_call(node: "_Call", page: BrowserPage) -> JsValue:
+def _evaluate_call(node: _Call, page: BrowserPage) -> JsValue:
     if node.name == "if":
         if len(node.args) != 3:
             raise Unknown("if")
@@ -1760,7 +1761,7 @@ def evaluate(text: str, page: BrowserPage) -> BrowserOutcome:
         return BrowserOutcome("unknown", reason="internal %s" % type(error).__name__)
 
 
-def shown(outcome: BrowserOutcome) -> Optional[bool]:
+def shown(outcome: BrowserOutcome) -> bool | None:
     """Is the field shown? ``applyBranchingLogicResult`` hides it when the result ``== false``. None when it is not known or the page's
     JavaScript threw (the field then keeps whatever state the page gave it)."""
     if outcome.status != "ok":
@@ -1768,7 +1769,7 @@ def shown(outcome: BrowserOutcome) -> Optional[bool]:
     return not loose_equals(outcome.value, False)
 
 
-def stored(outcome: BrowserOutcome, calculated_field: bool = True) -> Optional[str]:
+def stored(outcome: BrowserOutcome, calculated_field: bool = True) -> str | None:
     """What the page writes into a calculated field: a number, or blank; ``@CALCTEXT``/``@CALCDATE`` keep text (not 'NaN' or blank)."""
     if outcome.status != "ok":
         return None
