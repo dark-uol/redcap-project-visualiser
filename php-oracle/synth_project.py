@@ -343,7 +343,7 @@ def probes():
     for index, annotation in enumerate(TAGRAW_ANNOTATIONS):
         result.append({"id": "tg%d" % index, "field": "ptg_%d" % index, "kind": "tagraw", "form": "pr", "logic": annotation, "events": ["baseline_arm_1", "followup_arm_1"]})
         result.append({"id": "tr%d" % index, "field": "ptr_%d" % index, "kind": "tagraw", "form": "rep", "logic": annotation, "events": ["baseline_arm_1"]})
-    for name, _label, _arm, _arm_name, repeating, event_forms in EVENTS:
+    for name, _label, _arm, _arm_name, _repeating, event_forms in EVENTS:
         if True:
             for form in event_forms:
                 result.append({"id": "g_%s_%s" % (name, form), "field": "form:" + form, "kind": "fdl", "form": form, "logic": "", "events": [name]})
@@ -392,7 +392,6 @@ def parsed():
     return {
         "forms": [{"id": form, "repeating": False} for form in forms],
         "fields": [{**{key: value for key, value in item.items() if key != "choices"}, "choices": [{"code": code, "label": "Option " + code} for code in item["choices"]]} for item in fields()],
-        "formLogic": [],
         "events": [{"id": name, "label": label, "arm": arm, "armName": arm_name, "forms": list(event_forms), "repeating": repeating}
                    for name, label, arm, arm_name, repeating, event_forms in EVENTS],
         "repeatingInstruments": [{"form": form, "event": event} for form, event in REPEATING_INSTRUMENTS],

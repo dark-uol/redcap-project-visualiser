@@ -12,8 +12,9 @@ import json
 import re
 from typing import Any, Dict, Mapping, Optional, Union
 
+from .browser_page import BrowserProject, build_page, evaluate_page, piped_environment, piped_smart
 from .logic import INSTANCE_NAMES, _parse_injected_now, _parse_injected_today
-from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityOutcome, build_model, evaluate_visibility_full
+from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityOutcome, _EVENT_NEIGHBOUR_NAMES, SESSION_DEFAULTS, build_model, evaluate_visibility_full
 
 
 _HYPHENATED_SMART = re.compile(r"\[([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?::[^\]]*)?\]")   # ``[user-name]``, ``[form-url:demo]``
@@ -121,7 +122,7 @@ class Engine:
                 normalised[event] = dict(forms)
                 continue
             merged: Dict[str, Dict[str, Any]] = {}
-            for form, numbered in forms.items():
+            for _form, numbered in forms.items():
                 for number, values in numbered.items():
                     merged.setdefault(str(number), {}).update(values)
             if "" in forms:
@@ -133,7 +134,11 @@ class Engine:
     def _run(self, context: Union[str, Mapping[str, Any]]) -> VisibilityOutcome:
         data = json.loads(context) if isinstance(context, str) else context
         if self._environment:
-            data = {**data, "values": {**data.get("values", {}), "": {**{"[" + name + "]": value for name, value in self._environment.items()}, **data.get("values", {}).get("", {})}}}
+            event_values = data.get("values", {})
+            environment_values = {"[" + name + "]": value for name, value in self._environment.items()}
+            current_environment_values = event_values.get("", {})
+            merged_values = {**event_values, "": {**environment_values, **current_environment_values}}
+            data = {**data, "values": merged_values}
         values = data.get("values", {})
         instances = self._instances_for_evaluate(data.get("instances") or {})
         if data.get("complete") and not self._model.events:
@@ -209,8 +214,6 @@ class Engine:
         calculation is ``{"kind": "calc" | "calctext" | "calcdate", "status": "ok" | "error" | "unknown", "value"}``, the text the page writes into the
         field. ``unknown`` means this module declines (``reason``), never a guess.
         """
-        from .browser_page import BrowserProject, build_page, evaluate_page, piped_environment, piped_smart
-
         data = json.loads(context) if isinstance(context, str) else context
         # the constructor's values and the call's are both plain and piped the same way; the call's win
         environment = {**piped_environment(self._environment), **piped_environment(data.get("environment"))}
@@ -239,7 +242,7 @@ class Engine:
         info = self._model.event(event)
         for form in self._forms_of_event(event, info):
             repeats = project.is_repeating(event, form)
-            numbers = saved.get((event, "" if event in project.repeating_events else form), []) or [1] if repeats else [None]
+            numbers = (saved.get((event, "" if event in project.repeating_events else form), []) or [1]) if repeats else [None]
             for number in numbers:
                 smart = piped_smart(project, data.get("record", ""), event, form, number, saved, environment)
                 page = build_page(project, record, event, form, number, today=today, now=now, smart=smart, record_name=data.get("record") or None)
@@ -257,8 +260,6 @@ class Engine:
         """The smart variables the project's logic and annotations use that depend on the session or the server, not on the project or the record
         (``[user-name]``, ``[user-fullname]``, ``[project-id]``, ``[survey-queue-url]`` ...): the ones the caller must supply, as ``values[""]["[name]"]`` for
         ``evaluate`` or in ``environment`` for ``evaluate_browser``. Those with a REDCap-verified value of nothing (no role, no DAG, no survey, not a form or survey: ``SESSION_DEFAULTS``) are not listed. Logic that uses a listed one the caller leaves out is ``unknown``, never guessed."""
-        from .visibility import _EVENT_NEIGHBOUR_NAMES, SESSION_DEFAULTS
-
         # the engine derives these from the model and the viewed event (or, for the page, from the record), so the caller never supplies them
         derived_here = set(SESSION_DEFAULTS) | _EVENT_NEIGHBOUR_NAMES | {
             "event-name", "event-label", "event-number", "arm-number", "arm-label", "record-name", "instrument-name", "instrument-label",

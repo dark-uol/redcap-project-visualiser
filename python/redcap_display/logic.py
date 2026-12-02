@@ -311,7 +311,7 @@ def _tokenize(text: str, invalid_octal: Optional[List[str]] = None) -> List[_Tok
             php_number_match = _PHP_NUMBER_START.match(text, position)
             if php_number_match:
                 literal = php_number_match.group(0)
-                value = _fit_integer(int(literal)) if "." not in literal else float(literal)   # an integer literal is an int unless it overflows
+                value = _fit_integer(int(literal)) if "." not in literal and len(literal) <= 1000 else float(literal)   # an integer literal is an int unless it overflows
                 if "." not in literal and len(literal) > 1 and literal[0] == "0":
                     if set(literal) <= set("01234567"):
                         value = _fit_integer(int(literal, 8))
@@ -564,7 +564,7 @@ def parse_logic(text: str) -> LogicExpression:
             expression = _Parser(_tokenize(text, invalid_octal)).parse_all()
             # ``08``: PHP refuses to compile the whole expression, so (as with a chained comparison) the logic reads false
             return _Fail() if invalid_octal else expression
-    except (LogicSyntaxError, RecursionError):
+    except (LogicSyntaxError, RecursionError, ValueError):
         return _Syntax()
 
 
@@ -621,7 +621,8 @@ def _fit_integer(value: Union[int, float]) -> Union[int, float]:
 def php_number(text: str) -> Union[int, float]:
     """The number a numeric (or leading-numeric) string means: an int when it is written as one and fits, else a float."""
     match = _LEADING_NUMERIC.match(text)
-    assert match is not None
+    if match is None:
+        raise PhpError("non-numeric value")
     token = match.group(0).strip(_PHP_SPACE)
     if _INTEGER_SHAPE.fullmatch(token) and len(token) <= 1000:
         return _fit_integer(int(token))
@@ -644,7 +645,7 @@ def php_truth(value: PhpValue) -> bool:
         return value
     if isinstance(value, str):
         return value not in ("", "0")
-    return value != 0 or value != value  # NaN is truthy
+    return value != 0  # NaN is truthy
 
 
 def php_to_text(value: PhpValue) -> str:
@@ -686,9 +687,9 @@ def chk_null(value: str) -> Union[int, float]:
     """REDCap's ``chkNull``: a number from a numeric value, NaN from a blank or non-numeric one (``3,5`` is 3.5)."""
     if _COMMA_DECIMAL.fullmatch(value):
         value = value.replace(",", ".")
-    if value in ("0",):
+    if value == "0":
         return 0
-    if value == "" or value in ("NaN",) or not php_is_numeric(value):
+    if value == "" or value == "NaN" or not php_is_numeric(value):
         return math.nan
     return php_number(value)
 
@@ -696,33 +697,33 @@ def chk_null(value: str) -> Union[int, float]:
 def _compare(operator: str, left: PhpValue, right: PhpValue) -> bool:
     """PHP 8 loose comparison. NaN is unordered: every comparison is false except ``<>``."""
     if isinstance(left, bool) or isinstance(right, bool):
-        a: object = php_truth(left)
-        b: object = php_truth(right)
+        left_value: object = php_truth(left)
+        right_value: object = php_truth(right)
     elif _is_nan(left) or _is_nan(right):
         return operator == "<>"
     elif _is_number(left) and _is_number(right):
-        a, b = left, right
+        left_value, right_value = left, right
     elif _is_number(left) or _is_number(right):
         number, text = (left, right) if _is_number(left) else (right, left)
         if php_is_numeric(text):
-            a, b = (number, php_number(text)) if _is_number(left) else (php_number(text), number)  # type: ignore[arg-type]
+            left_value, right_value = (number, php_number(text)) if _is_number(left) else (php_number(text), number)  # type: ignore[arg-type]
         else:
-            a, b = (php_to_text(number), text) if _is_number(left) else (text, php_to_text(number))  # type: ignore[arg-type]
+            left_value, right_value = (php_to_text(number), text) if _is_number(left) else (text, php_to_text(number))  # type: ignore[arg-type]
     elif php_is_numeric(left) and php_is_numeric(right):
-        a, b = php_number(left), php_number(right)  # type: ignore[arg-type]
+        left_value, right_value = php_number(left), php_number(right)  # type: ignore[arg-type]
     else:
-        a, b = left, right
+        left_value, right_value = left, right
     if operator == "=":
-        return a == b
+        return left_value == right_value
     if operator == "<>":
-        return a != b
+        return left_value != right_value
     if operator == "<":
-        return a < b  # type: ignore[operator]
+        return left_value < right_value  # type: ignore[operator]
     if operator == ">":
-        return a > b  # type: ignore[operator]
+        return left_value > right_value  # type: ignore[operator]
     if operator == "<=":
-        return a <= b  # type: ignore[operator]
-    return a >= b  # type: ignore[operator]
+        return left_value <= right_value  # type: ignore[operator]
+    return left_value >= right_value  # type: ignore[operator]
 
 
 def _compare_null_safe(operator: str, left: PhpValue, right: PhpValue) -> bool:
@@ -883,57 +884,62 @@ def _seconds_of_time(text: str) -> Union[int, float]:
 
 def _php_int(text: str) -> int:
     match = re.match(r"[ \t\n\r\x0b\f]*[-+]?[0-9]+", text)
-    return int(match.group(0)) if match else 0
+    if match is None:
+        return 0
+    token = match.group(0)
+    digits = token.strip(_PHP_SPACE).lstrip("+-")
+    return int(token) if len(digits) <= 1000 else 0
 
 
-def _datediff(d1: str, d2: str, unit: str, signed: PhpValue, signed_extra: PhpValue, today: Today, now: "Now") -> PhpValue:
+def _datediff(first_date: str, second_date: str, unit: str, signed: PhpValue, signed_extra: PhpValue, today: Today, now: "Now") -> PhpValue:
     """``datediff`` as REDCap's PHP does it: the dates are ISO (stored values always are), 'today' is the injected date and 'now' the
     injected moment (unknown when none was injected)."""
     if unit in ("", None):
         return math.nan
-    d1, d2 = _php_trim(d1), _php_trim(d2)
+    first_date, second_date = _php_trim(first_date), _php_trim(second_date)
+    today_text = today()
     if _php_trim(php_to_text(signed)).lower() in ("ymd", "dmy", "mdy"):
         signed = signed_extra
     now_text = None
-    if d1.lower() == "today":
-        d1 = today()
-    elif d1.lower() == "now":
-        d1 = now_text = now()
-    if d2.lower() == "today":
-        d2 = today()
-    elif d2.lower() == "now":
-        d2 = now_text = now()
+    if first_date.lower() == "today":
+        first_date = today_text
+    elif first_date.lower() == "now":
+        first_date = now_text = now()
+    if second_date.lower() == "today":
+        second_date = today_text
+    elif second_date.lower() == "now":
+        second_date = now_text = now()
     is_signed = signed is True or signed in ("true", 1, "1")
-    d1_is_today, d2_is_today = d1 == today(), d2 == today()
-    d1_is_now, d2_is_now = now_text is not None and d1 == now_text, now_text is not None and d2 == now_text
-    checked = d2 if d1_is_today else d1
+    first_is_today, second_is_today = first_date == today_text, second_date == today_text
+    first_is_now, second_is_now = now_text is not None and first_date == now_text, now_text is not None and second_date == now_text
+    checked = second_date if first_is_today else first_date
     colons = checked.count(":")
-    if d1_is_now or d2_is_now:
+    if first_is_now or second_is_now:
         datatype = "datetime_seconds"
         if colons == 1:
-            if d1_is_now:
-                d2 += ":00" if d2 != "" else ""
+            if first_is_now:
+                second_date += ":00" if second_date != "" else ""
             else:
-                d1 += ":00" if d1 != "" else ""
+                first_date += ":00" if first_date != "" else ""
         elif colons == 0:
-            if d1_is_now:
-                d2 += " 00:00:00" if d2 != "" else ""
+            if first_is_now:
+                second_date += " 00:00:00" if second_date != "" else ""
             else:
-                d1 += " 00:00:00" if d1 != "" else ""
-        if d1_is_now:
-            if len(d2) == 8:
-                d2 = today() + " " + d2
-        elif len(d1) == 8:
-            d1 = today() + " " + d1
+                first_date += " 00:00:00" if first_date != "" else ""
+        if first_is_now:
+            if len(second_date) == 8:
+                second_date = today_text + " " + second_date
+        elif len(first_date) == 8:
+            first_date = today_text + " " + first_date
     elif colons == 1:
         datatype = "datetime" if "-" in checked else "time"
     elif colons > 1:
         datatype = "datetime_seconds" if "-" in checked else "time"
     else:
         datatype = "date"
-    if len(d1) != len(d2):
-        longer_is_first = len(d1) > len(d2)
-        longer, shorter = (d1, d2) if longer_is_first else (d2, d1)
+    if len(first_date) != len(second_date):
+        longer_is_first = len(first_date) > len(second_date)
+        longer, shorter = (first_date, second_date) if longer_is_first else (second_date, first_date)
         if shorter != "":
             if len(longer) == 16:
                 shorter += " 00:00" if len(shorter) == 10 else ""
@@ -941,21 +947,21 @@ def _datediff(d1: str, d2: str, unit: str, signed: PhpValue, signed_extra: PhpVa
             elif len(longer) == 19:
                 shorter += " 00:00:00" if len(shorter) == 10 else (":00" if len(shorter) == 16 else "")
                 datatype = "datetime_seconds"
-            d1, d2 = (longer, shorter) if longer_is_first else (shorter, longer)
-    if datatype == "time" and not d1_is_today and not d2_is_today:
-        seconds = _seconds_of_time(d2) - _seconds_of_time(d1)
+            first_date, second_date = (longer, shorter) if longer_is_first else (shorter, longer)
+    if datatype == "time" and not first_is_today and not second_is_today:
+        seconds = _seconds_of_time(second_date) - _seconds_of_time(first_date)
         return _scale_seconds(seconds if is_signed else abs(seconds), unit, "time")
     if datatype == "time":
         return math.nan
-    if "-" not in d1 or "-" not in d2 or d1 == "" or d2 == "":
+    if "-" not in first_date or "-" not in second_date or first_date == "" or second_date == "":
         return math.nan
-    first, second = d1.split(" "), d2.split(" ")
-    first_seconds = _seconds_of_time(first[1]) if len(first) > 1 and first[1] not in ("", "0") else 0
-    second_seconds = _seconds_of_time(second[1]) if len(second) > 1 and second[1] not in ("", "0") else 0
-    a = first[0].split("-") + ["0", "0"]
-    b = second[0].split("-") + ["0", "0"]
-    start = _days_from_civil(_php_int(a[0]), _php_int(a[1]), _php_int(a[2])) * 86400 + first_seconds
-    end = _days_from_civil(_php_int(b[0]), _php_int(b[1]), _php_int(b[2])) * 86400 + second_seconds
+    first_parts, second_parts = first_date.split(" "), second_date.split(" ")
+    first_seconds = _seconds_of_time(first_parts[1]) if len(first_parts) > 1 and first_parts[1] not in ("", "0") else 0
+    second_seconds = _seconds_of_time(second_parts[1]) if len(second_parts) > 1 and second_parts[1] not in ("", "0") else 0
+    first_date_parts = first_parts[0].split("-") + ["0", "0"]
+    second_date_parts = second_parts[0].split("-") + ["0", "0"]
+    start = _days_from_civil(_php_int(first_date_parts[0]), _php_int(first_date_parts[1]), _php_int(first_date_parts[2])) * 86400 + first_seconds
+    end = _days_from_civil(_php_int(second_date_parts[0]), _php_int(second_date_parts[1]), _php_int(second_date_parts[2])) * 86400 + second_seconds
     seconds = end - start
     return _scale_seconds(seconds if is_signed else abs(seconds), unit, datatype)
 
@@ -1003,10 +1009,12 @@ def _calcdate(start: str, offset: PhpValue, unit: str, datatype: str, today: Tod
     parts = pieces[0].split("-")
     if len(parts) < 3 or unit not in _UNIT_SECONDS:
         return math.nan
+    if not all(re.fullmatch(r"[0-9]+", part) for part in parts[:3]):
+        raise PhpError("not a date")
     try:
         year, month, day = int(parts[0]), int(parts[1]), int(parts[2])
     except ValueError:
-        raise PhpError("not a date")
+        raise PhpError("not a date") from None
     if not (1 <= year <= 9999 and 1 <= month <= 12 and 1 <= day <= calendar.monthrange(year, month)[1]):
         raise PhpError("not a date")
     seconds = float(php_to_number(offset)) * _UNIT_SECONDS[unit]  # type: ignore[arg-type]
@@ -1163,7 +1171,7 @@ def _evaluate_call(name: str, args: List[PhpValue], today: Today, codes: frozens
     if name == "concat":
         return _joined("".join("" if is_nan_null(value) else php_to_text(value) for value in args))
     if name == "raw_value":   # internal: a field's value as stored (piping)
-        return php_to_text(args[0])
+        return text_at(0)
     if name == "concat_ws":
         if not args:
             return ""
@@ -1194,7 +1202,10 @@ def _evaluate_call(name: str, args: List[PhpValue], today: Today, codes: frozens
         if len(args) != 2 or not php_is_integer(args[0]) or not php_is_integer(args[1]):
             return math.nan
         dividend, divisor = int(php_to_number(args[0])), int(php_to_number(args[1]))  # type: ignore[arg-type]
-        return math.nan if divisor == 0 else int(math.fmod(dividend, divisor))
+        if divisor == 0:
+            return math.nan
+        remainder = abs(dividend) % abs(divisor)
+        return -remainder if dividend < 0 else remainder
     if name == "exponential":
         if not args or not php_is_numeric(args[0]):
             return math.nan
@@ -1209,7 +1220,7 @@ def _evaluate_call(name: str, args: List[PhpValue], today: Today, codes: frozens
                 raise PhpError("log(): base must be greater than 0")  # a ValueError in PHP 8
         else:
             base = math.e
-        if not args or args[0] in ("", None, 0, "0") or args[0] is False:
+        if not args or args[0] in ("", None, 0, "0"):
             return math.nan
         number = float(php_to_number(args[0]))
         if not number > 0 or base == 1:
@@ -1266,20 +1277,8 @@ def _joined(text: str) -> str:
     return _text_of(_bytes_of(text)) if _has_stray_bytes(text) else text
 
 
-def _has_unary_plus(node: "LogicExpression") -> bool:
-    # an explicit stack, not recursion: a long chain of terms is deeper than the recursion limit
-    pending: List["LogicExpression"] = [node]
-    while pending:
-        current = pending.pop()
-        if isinstance(current, _Unary):
-            if current.operator == "+":
-                return True
-            pending.append(current.operand)
-        elif isinstance(current, _Binary):
-            pending.extend((current.left, current.right))
-        elif isinstance(current, _Call):
-            pending.extend(current.args)
-    return False
+def _has_unary_plus(expression: "LogicExpression") -> bool:
+    return any(isinstance(node, _Unary) and node.operator == "+" for node in _walk(expression))
 
 
 def _walk(expression: "LogicExpression") -> Iterator["LogicExpression"]:
@@ -1359,16 +1358,16 @@ def _arithmetic(operator: str, left: PhpValue, right: PhpValue) -> PhpValue:
         for operand in (left, right):  # a blank or non-numeric text under `^` is NaN, as REDCap's own power function has it (not a TypeError)
             if isinstance(operand, str) and not php_is_numeric(operand):
                 return math.nan
-    a, b = php_to_number(left), php_to_number(right)
+    left_number, right_number = php_to_number(left), php_to_number(right)
     if operator == "+":
-        return _fit_integer(a + b)
+        return _fit_integer(left_number + right_number)
     if operator == "-":
-        return _fit_integer(a - b)
+        return _fit_integer(left_number - right_number)
     if operator == "*":
-        return _fit_integer(a * b)
+        return _fit_integer(left_number * right_number)
     if operator == "/":
-        return _divide_php(a, b)
-    return _power_php(a, b)
+        return _divide_php(left_number, right_number)
+    return _power_php(left_number, right_number)
 
 
 _BRANCH_THREW = object()

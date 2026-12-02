@@ -53,7 +53,7 @@ def environment_from_api(url: str, token: str, post: Optional[Post] = None, user
         environment["user-name"] = str(current.get("username", ""))
         environment["user-fullname"] = (str(current.get("firstname", "")) + " " + str(current.get("lastname", ""))).strip()
         environment["user-email"] = str(current.get("email", ""))
-    if isinstance(version, str) and version:
+    if isinstance(version, str) and version and not version.strip().startswith("<"):
         environment["redcap-version"] = version.strip().strip('"')
     event_ids = {str(item.get("unique_event_name")): str(item.get("event_id")) for item in events if isinstance(item, Mapping) and item.get("event_id") is not None}
     return {"environment": environment, "event_ids": event_ids}
