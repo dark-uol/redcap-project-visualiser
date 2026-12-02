@@ -29,13 +29,14 @@ TS behaviour kept exactly, because TS is the golden source until it is deleted (
 """
 
 from dataclasses import dataclass, field as dataclass_field
-from typing import Any
+from typing import Any, cast
 from collections.abc import Mapping, Sequence
 
 from .references import RefToken, extract_embeds, extract_refs, extract_smart, has_bracket_gap, js_trim
+from .wire import DepType, EdgeJson, ParsedOdmJson
 
 #: Dependency types whose edges take part in cycle and chain detection.
-LOGIC_TYPES = frozenset(["branching", "calc", "actiontag"])
+LOGIC_TYPES: frozenset[DepType] = frozenset(["branching", "calc", "actiontag"])
 #: Smart variables that depend on the current event / instance context rather than on another field.
 CONTEXT_SMART = frozenset([
     "event-name", "event-label", "event-number", "arm-name", "arm-number", "current-instance", "first-instance",
@@ -50,7 +51,7 @@ LOGIC_FORM = "(logic sources)"
 class Edge:
     from_: str
     to: str
-    type: str
+    type: DepType
     expr: str
     cross: bool
     missing: bool
@@ -59,9 +60,9 @@ class Edge:
     target_all_events: bool | None = None
     target_events: list[str] | None = None
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> EdgeJson:
         """The TypeScript ``Edge`` as JSON: unset optional members are left out."""
-        out: dict[str, Any] = {"from": self.from_, "to": self.to, "type": self.type, "expr": self.expr, "cross": self.cross, "missing": self.missing}
+        out: EdgeJson = {"from": self.from_, "to": self.to, "type": self.type, "expr": self.expr, "cross": self.cross, "missing": self.missing}
         if self.events is not None:
             out["events"] = list(self.events)
         if self.smart is not None:
@@ -94,7 +95,7 @@ class Analysis:
 
 @dataclass
 class DependencyModel:
-    parsed: Mapping[str, Any]
+    parsed: ParsedOdmJson
     by_var: dict[str, dict[str, Any]]
     ghosts: dict[str, dict[str, Any]]
     form_nodes: dict[str, dict[str, Any]]
@@ -147,10 +148,10 @@ def _annotate_reference_edge(edge: Edge | None, tokens: list[RefToken], index: i
         edge.smart = _unique((edge.smart or []) + smart)
 
 
-def build_model(parsed: Mapping[str, Any]) -> DependencyModel:
+def build_model(parsed: ParsedOdmJson) -> DependencyModel:
     """``buildModel``: the nodes, edges, self references and smart dependencies of the project, with the analysis."""
-    fields: list[dict[str, Any]] = list(parsed.get("fields") or [])
-    forms: list[dict[str, Any]] = list(parsed.get("forms") or [])
+    fields = cast(list[dict[str, Any]], list(parsed.get("fields") or []))
+    forms = cast(list[dict[str, Any]], list(parsed.get("forms") or []))
     by_var: dict[str, dict[str, Any]] = {}
     for item in fields:
         by_var[item["variable"]] = item
@@ -172,7 +173,7 @@ def build_model(parsed: Mapping[str, Any]) -> DependencyModel:
                 "form": form["id"], "synthetic": True,
             }
 
-    def add(from_: str, to: str, type_: str, expr: str, cross: bool, check_side: str = "from") -> Edge | None:
+    def add(from_: str, to: str, type_: DepType, expr: str, cross: bool, check_side: str = "from") -> Edge | None:
         """Add a dependency ``from_`` -> ``to``. The end named by ``check_side`` (default ``from``, the referenced field for references)
         must be defined: if it is not, a ghost is created for it and the edge is flagged ``missing``."""
         undefined_end = to if check_side == "to" else from_
@@ -200,7 +201,7 @@ def build_model(parsed: Mapping[str, Any]) -> DependencyModel:
         for token in extract_embeds(embedding_text):
             add(variable, token.name, "embedding", "{" + token.name + (":" + token.mod if token.mod else "") + "}", False, "to")
         annotation = item.get("annotation") or ""
-        sources = [
+        sources: list[tuple[DepType, str]] = [
             ("branching", item.get("branching") or ""),
             ("calc", item.get("calc") or ""),
             ("piping", visible_text),

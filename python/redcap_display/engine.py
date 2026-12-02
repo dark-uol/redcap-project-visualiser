@@ -17,6 +17,7 @@ from .browser_page import BrowserProject, build_page, evaluate_page, piped_envir
 from .logic import INSTANCE_NAMES, parse_injected_now, parse_injected_today
 from .queries import Project
 from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityOutcome, EVENT_NEIGHBOUR_NAMES, SESSION_DEFAULTS, _js_strip, build_model, evaluate_visibility_full
+from .wire import EvaluateRequestJson, ParsedOdmJson
 
 
 _HYPHENATED_SMART = re.compile(r"\[([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?::[^\]]*)?\]")   # ``[user-name]``, ``[form-url:demo]``
@@ -63,7 +64,7 @@ def _comparable(value: Any) -> Any:
     return value
 
 
-def _refuse_metadata_without_validation_or_codes(project: Mapping[str, Any]) -> None:
+def _refuse_metadata_without_validation_or_codes(project: ParsedOdmJson) -> None:
     """``ValueError`` naming what is absent: a project with no ``missingDataCodes`` key, or a field with no ``validation`` or no ``choices`` key.
     Only an absent key is refused; an empty value is what a project without any has."""
     problems = []
@@ -82,7 +83,7 @@ def _refuse_metadata_without_validation_or_codes(project: Mapping[str, Any]) -> 
 class Engine:
     """Visibility for one project. ``parsed`` is the ``ParsedODM`` that ``src/lib/parser.ts`` produces, as a dict or JSON text."""
 
-    def __init__(self, parsed: str | Mapping[str, Any], environment: Mapping[str, str] | None = None) -> None:
+    def __init__(self, parsed: str | ParsedOdmJson, environment: Mapping[str, str] | None = None) -> None:
         """``environment`` is set once for the installation: the smart variables that identify it (``{"user-name": "alice", "project-id": "12",
         "redcap-version": "16.0.56", ...}``, plain values, as ``environment`` in ``evaluate_browser``). Anything also given in a call wins.
 
@@ -190,8 +191,8 @@ class Engine:
                     texts.setdefault(rule, node.form)
         return list(texts.items())
 
-    def _run(self, context: str | Mapping[str, Any], explain_all: bool = False) -> VisibilityOutcome:
-        data = json.loads(context) if isinstance(context, str) else context
+    def _run(self, context: str | EvaluateRequestJson, explain_all: bool = False) -> VisibilityOutcome:
+        data: EvaluateRequestJson = json.loads(context) if isinstance(context, str) else context
         if self._environment:
             event_values = data.get("values", {})
             environment_values = {"[" + name + "]": value for name, value in self._environment.items()}
@@ -226,7 +227,7 @@ class Engine:
             outcome.parts = {text: judged for text, judged in outcome.parts.items() if text in wanted}
         return outcome
 
-    def evaluate(self, context: str | Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    def evaluate(self, context: str | EvaluateRequestJson) -> dict[str, dict[str, Any]]:
         """``context`` is ``{"values": {event: {variable: value}}, "mode": "form"|"survey", "event": id|null, "today": "YYYY-MM-DD"}``.
 
         ``today`` is optional and is what ``"today"`` means in logic; without it the system clock's local date is used.
@@ -244,7 +245,7 @@ class Engine:
         """
         return self.evaluate_full(context)["results"]
 
-    def evaluate_full(self, context: str | Mapping[str, Any], explain_all: bool = False) -> dict[str, Any]:
+    def evaluate_full(self, context: str | EvaluateRequestJson, explain_all: bool = False) -> dict[str, Any]:
         """What ``evaluate`` returns, as ``results``, plus ``blank``: the fields the evaluation treated as blank (sorted), and
         ``derived``: the value of each calculated or defaulted field that came from its inputs, by variable, in the viewed event, and
         ``parts``: for each condition judged in the viewed event (by its text), its top-level ``and`` / ``or`` parts as
@@ -263,7 +264,7 @@ class Engine:
             "declined": dict(outcome.declined),
         }
 
-    def evaluate_json(self, context: str | Mapping[str, Any]) -> str:
+    def evaluate_json(self, context: str | EvaluateRequestJson) -> str:
         """``evaluate_full`` as JSON text, the one call the browser makes across the bridge."""
         return json.dumps(self.evaluate_full(context))
 

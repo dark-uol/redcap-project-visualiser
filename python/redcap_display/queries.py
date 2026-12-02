@@ -21,13 +21,14 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from typing import Any
+from typing import Any, cast
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from .graph import UNKNOWN_FORM, DependencyModel, Edge, build_model
 from .odm import parse_odm
 from .references import extract_refs, js_trim
 from .visibility import top_level_default
+from .wire import DepType, EdgeRowJson, FocusDir, GroupBy, Level, ParsedOdmJson, TableRowJson, ViewOptionsJson
 
 #: Largest focus depth the UI allows; also used to measure how much a smaller depth hides.
 MAX_FOCUS_DEPTH = 50
@@ -35,9 +36,9 @@ MAX_FOCUS_DEPTH = 50
 #: Smart variables that follow from the viewed event, so the What if chooser does not offer them (``DERIVED_SMART`` in ``src/lib/whatIfRows.ts``).
 _DERIVED_SMART = frozenset(["event-name", "event-label", "arm-number", "arm-label"])
 
-ALL_TYPES = ("branching", "calc", "piping", "embedding", "actiontag", "formlogic", "logicsrc")
-_VISIBILITY_EDGES = frozenset(["branching", "actiontag", "formlogic"])
-_VISIBILITY_AND_CALCULATION_EDGES = _VISIBILITY_EDGES | {"calc"}
+ALL_TYPES: tuple[DepType, ...] = ("branching", "calc", "piping", "embedding", "actiontag", "formlogic", "logicsrc")
+_VISIBILITY_EDGES: frozenset[DepType] = frozenset(["branching", "actiontag", "formlogic"])
+_VISIBILITY_AND_CALCULATION_EDGES: frozenset[DepType] = _VISIBILITY_EDGES | frozenset[DepType](["calc"])
 _RELATIVE_SMART = ("previous-", "next-")
 _GROUP_PREFIX = "@form:"
 _INSTANCE_SEPARATOR = "@@"
@@ -77,38 +78,37 @@ class ViewOptions:
     (an empty ``eventSet`` shows no event, an empty ``forms`` selects nothing in particular).
     """
 
-    def __init__(self, data: Mapping[str, Any] | None = None) -> None:
+    def __init__(self, data: ViewOptionsJson | None = None) -> None:
         data = data or {}
 
-        def optional_set(key: str) -> set[str] | None:
-            value = data.get(key)
+        def optional_set(value: list[str] | None) -> set[str] | None:
             return None if value is None else set(value)
 
-        self.level: str = data.get("level", "field")
-        self.event_set = optional_set("eventSet")
-        self.types: set[str] = set(data["types"]) if data.get("types") is not None else set(ALL_TYPES)
-        self.forms = optional_set("forms")
+        self.level: Level = data.get("level", "field")
+        self.event_set = optional_set(data.get("eventSet"))
+        self.types: set[DepType] = set(data["types"]) if data.get("types") is not None else set(ALL_TYPES)
+        self.forms = optional_set(data.get("forms"))
         self.cross_only: bool = bool(data.get("crossOnly", False))
         self.inst_only: bool = bool(data.get("instOnly", False))
         self.instances: bool = bool(data.get("instances", False))
-        self.expanded = optional_set("expanded")
+        self.expanded = optional_set(data.get("expanded"))
         # kept in the order given: the event view walks it in that order, as TypeScript walks its Set
         self.expanded_events: dict[str, None] | None = dict.fromkeys(data["expandedEvents"]) if data.get("expandedEvents") is not None else None
         explore = data.get("explore")
-        self.explore_level: str | None = explore["level"] if explore else None
+        self.explore_level: Level | None = explore["level"] if explore else None
         self.explore_inst: bool = bool(explore.get("inst", False)) if explore else False
         self.explore_set: set[str] | None = set(explore.get("set") or []) if explore else None
         pair = data.get("pair")
         self.pair: Pair | None = (pair["from"], pair["to"]) if pair else None
         self.focus: str = data.get("focus") or ""
-        self.focus_dir: str = data.get("focusDir", "both")
+        self.focus_dir: FocusDir = data.get("focusDir", "both")
         self.focus_depth: int = int(data.get("focusDepth", MAX_FOCUS_DEPTH))
         self.show_missing: bool = bool(data.get("showMissing", False))
         self.hide_isolated: bool = bool(data.get("hideIsolated", False))
         self.hide_isolated_nodes: bool = bool(data.get("hideIsolatedNodes", False))
         self.forms_none: bool = bool(data.get("formsNone", False))
         self.group: bool = bool(data.get("group", False))
-        self.group_by: str = data.get("groupBy", "none")
+        self.group_by: GroupBy = data.get("groupBy", "none")
 
 
 # ---------- per-model lookups ----------
@@ -140,19 +140,19 @@ def edge_id(model: DependencyModel, edge: Edge) -> int:
     return _index(model).edge_ids[id(edge)]
 
 
-def edge_row(model: DependencyModel, edge: Edge) -> JSON:
+def edge_row(model: DependencyModel, edge: Edge) -> EdgeRowJson:
     """An edge as JSON, with its stable id and its logic text."""
     return {"id": edge_id(model, edge), **edge.to_dict()}
 
 
-def table_row(model: DependencyModel, edge: Edge, form_of: Callable[[str], str]) -> JSON:
+def table_row(model: DependencyModel, edge: Edge, form_of: Callable[[str], str]) -> TableRowJson:
     """A row of the dependencies table: the edge's stable id, ends, type, logic text and flags, and the forms of both ends (no event or smart detail)."""
     return {"id": edge_id(model, edge), "from": edge.from_, "to": edge.to, "type": edge.type, "expr": edge.expr, "cross": edge.cross,
             "missing": bool(edge.missing), "fromForm": form_of(edge.from_), "toForm": form_of(edge.to)}
 
 
 def _events(model: DependencyModel) -> list[dict[str, Any]]:
-    return list(model.parsed.get("events") or [])
+    return cast(list[dict[str, Any]], list(model.parsed.get("events") or []))
 
 
 def _form_of(model: DependencyModel) -> Callable[[str], str]:
@@ -488,7 +488,7 @@ def build_view(model: DependencyModel, o: ViewOptions) -> JSON:
     return view
 
 
-def _smart_tokens_for(model: DependencyModel, field: str, types: set[str]) -> list[str]:
+def _smart_tokens_for(model: DependencyModel, field: str, types: set[DepType]) -> list[str]:
     """The context smart variables a field's logic uses, restricted to the enabled dependency types (first-seen order, no duplicates)."""
     found: list[str] = []
     for dependency in model.smart_deps.get(field, []):
@@ -909,8 +909,8 @@ def _instances_view(model: DependencyModel, edges: list[Edge], o: ViewOptions, f
         clusters: list[JSON] = []
         for node in nodes:
             linked = used_fields.get(node["id"], {})
-            form = model.forms_by_id.get(node["form"])
-            order = list(form["fields"]) if form else []
+            form_info = model.forms_by_id.get(node["form"])
+            order = list(form_info["fields"]) if form_info else []
             order_set = set(order)
             # with "hide fields with no dependencies" off, an expanded instance lists every field, linked or not
             if o.hide_isolated:  # noqa: SIM108
@@ -1419,7 +1419,7 @@ def events_for_field(model: DependencyModel, variable: str) -> list[str]:
 class Project:
     """A loaded project: its parsed metadata and dependency model, kept in memory, with the answers that are worth caching."""
 
-    def __init__(self, parsed: Mapping[str, Any]) -> None:
+    def __init__(self, parsed: ParsedOdmJson) -> None:
         self.parsed = parsed
         self.model: DependencyModel = build_model(parsed)
         self._analysis: JSON | None = None
@@ -1492,22 +1492,22 @@ class Project:
             }
         return self._analysis
 
-    def view(self, filter_: Mapping[str, Any] | None) -> JSON:
+    def view(self, filter_: ViewOptionsJson | None) -> JSON:
         options = ViewOptions(filter_)
         if options.forms_none:
             return {"level": options.level, "nodes": [], "edges": [], "groups": []}
         return build_view(self.model, options)
 
-    def neighbors(self, node_id: str, direction: str, filter_: Mapping[str, Any] | None) -> list[str]:
+    def neighbors(self, node_id: str, direction: str, filter_: ViewOptionsJson | None) -> list[str]:
         return neighbors(self.model, ViewOptions(filter_), node_id, direction)
 
-    def node(self, node_id: str, filter_: Mapping[str, Any] | None) -> JSON:
+    def node(self, node_id: str, filter_: ViewOptionsJson | None) -> JSON:
         return node_detail(self.model, node_id, ViewOptions(filter_))
 
-    def link(self, from_form: str, to_form: str, filter_: Mapping[str, Any] | None) -> JSON:
+    def link(self, from_form: str, to_form: str, filter_: ViewOptionsJson | None) -> JSON:
         return form_link(self.model, ViewOptions(filter_), from_form, to_form)
 
-    def edges(self, query: str, filter_: Mapping[str, Any] | None, limit: int) -> JSON:
+    def edges(self, query: str, filter_: ViewOptionsJson | None, limit: int) -> JSON:
         return edges_page(self.model, query, ViewOptions(filter_), limit)
 
     def csv(self, types: Sequence[str] | None = None) -> str:

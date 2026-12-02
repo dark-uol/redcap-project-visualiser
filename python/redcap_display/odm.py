@@ -16,10 +16,11 @@ Differences from the TypeScript parser, by design: the error text of invalid XML
 
 import re
 import xml.parsers.expat as expat
-from typing import Any
+from typing import Any, cast
 from collections.abc import Iterator
 
 from .references import JS_WHITESPACE, extract_refs, js_trim
+from .wire import ParsedOdmJson
 
 _WS_RUN = re.compile("[" + JS_WHITESPACE + "]+")
 _TAG = re.compile(r"<[^>]*>")
@@ -424,7 +425,7 @@ def _parse_checkbox_choices(raw: str) -> list[dict[str, str]]:
     return choices
 
 
-def parse_odm(text: str) -> dict[str, Any]:
+def parse_odm(text: str) -> ParsedOdmJson:
     """Parse an ODM / REDCap project XML string into a ``ParsedODM`` dict; raise ``ValueError`` when it is not usable."""
     document = _parse_document(text)
     root = document.children[0]
@@ -566,7 +567,7 @@ def parse_odm(text: str) -> dict[str, Any]:
             arms.append({"num": event["arm"], "name": event["armName"] or "Arm " + event["arm"]})
 
     entries = _missing_data_entries(document)
-    return {
+    return cast(ParsedOdmJson, {
         "projectName": project_name or "REDCap project",
         "redcapVersion": redcap_version,
         "forms": forms,
@@ -578,4 +579,4 @@ def parse_odm(text: str) -> dict[str, Any]:
         "repeatingInstruments": repeating_instruments,
         "missingDataCodes": [code for code, _label in entries if code != ""],
         "missingDataLabels": {code: label for code, label in entries if code != "" and label is not None},
-    }
+    })

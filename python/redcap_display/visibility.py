@@ -14,6 +14,7 @@ from typing import Any, Literal
 from collections.abc import Callable, Mapping, Sequence, Set
 
 from .logic import calculation_refusal, references_unknown_event, LogicFieldRef, LogicLookup, PhpError, evaluate_calculation, evaluate_condition, evaluate_value, is_space, piped_text_expression
+from .wire import ParsedOdmJson
 
 #: The key of the values bucket that applies in every event.
 ANY_EVENT = ""
@@ -158,7 +159,7 @@ class Model:
         return form_id in self.repeating_forms
 
 
-def build_model(parsed: Mapping[str, Any]) -> Model:
+def build_model(parsed: ParsedOdmJson) -> Model:
     """Build the model from the ``ParsedODM`` the TypeScript parser produces (as JSON)."""
     fields: dict[str, FieldInfo] = {}
     for item in parsed.get("fields", []):
