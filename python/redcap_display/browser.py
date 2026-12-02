@@ -20,32 +20,34 @@ import re
 import struct
 from dataclasses import dataclass
 from decimal import Context, Decimal, ROUND_HALF_UP
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 from collections.abc import Callable
 
 from .logic import (
     LogicFieldRef,
-    _deep_recursion,
+    deep_recursion as _deep_recursion,
     LogicSyntaxError,
-    _Parser,
-    _tokenize,
-    _Binary,
-    _Call,
-    _Fail,
-    _Field,
-    _Number,
-    _protected_call,
-    _Smart,
-    _Syntax,
-    _Text,
-    _Unary,
-    _has_unary_plus,
-    _civil_from_days,
-    _days_from_civil,
+    Parser as _Parser,
+    tokenize as _tokenize,
+    Binary as _Binary,
+    Call as _Call,
+    Fail as _Fail,
+    Field as _Field,
+    Number as _Number,
+    protected_call as _protected_call,
+    Smart as _Smart,
+    Syntax as _Syntax,
+    Text as _Text,
+    Unary as _Unary,
+    has_unary_plus as _has_unary_plus,
+    civil_from_days as _civil_from_days,
+    days_from_civil as _days_from_civil,
     js_number_to_string,
 )
 
-JsValue = object  # float | str | bool | None
+JsValue = float | str | bool | None
+BrowserMode = Literal["calculation", "branching"]
+BrowserStatus = Literal["ok", "error", "unknown"]
 
 
 class JsError(Exception):
@@ -84,6 +86,9 @@ class _Grouped:
     field: _Field
 
 
+Grouped = _Grouped
+
+
 class _JsParser(_Parser):
     """The grammar the page's JavaScript has: ``==`` and chains of comparisons (left to right), a sign or ``!`` before anything (``!`` binds
     tighter than a comparison), ``not(…)`` as a call (which the page does not define), and ``(x)^(y)`` as ``Math.pow``."""
@@ -114,10 +119,11 @@ class _JsParser(_Parser):
             after = self._tokens[self._index + 1] if self._index + 1 < len(self._tokens) else None
             self._index += 1
             right = self._parse_unary()
-            if before[0] != "close" or after is None or after[0] != "open":
-                left = _Call("chkNullMath.pow", ())  # what formatLogicToJS leaves for `[a]^2`: not valid JavaScript at run time
-            else:
-                left = _Binary("^", left, right)
+            left = (
+                _Call("chkNullMath.pow", ())
+                if before[0] != "close" or after is None or after[0] != "open"
+                else _Binary("^", left, right)
+            )  # what formatLogicToJS leaves for `[a]^2`: not valid JavaScript at run time
         return left
 
     def _parse_primary(self):
@@ -258,7 +264,7 @@ _contains_unary_plus = _has_unary_plus  # kept for callers of the earlier helper
 
 def checkbox_input_name(name: str, code: str, suffix: str = "") -> str:
     """The page's input for one checkbox option (``__chk__cb_RC_1``; a dot in the code becomes ``_``), with ``suffix`` (``____I2``) after it."""
-    return "__chk__%s_RC_%s%s" % (name, code.replace(".", "_"), suffix)
+    return "__chk__{}_RC_{}{}".format(name, code.replace(".", "_"), suffix)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -1066,10 +1072,7 @@ def _calcdate(arguments: list[JsValue], page: BrowserPage) -> JsValue:
         return "NaN"
     if d1_text == "":
         return "NaN"
-    if date_format in ("mdy", "dmy"):
-        correct = d1_text[2:3] == "-" and d1_text[5:6] == "-"
-    else:
-        correct = d1_text[4:5] == "-" and d1_text[7:8] == "-"
+    correct = d1_text[2:3] == "-" and d1_text[5:6] == "-" if date_format in ("mdy", "dmy") else d1_text[4:5] == "-" and d1_text[7:8] == "-"
     if not correct:
         return None  # the page alerts; the calculation returns undefined
     clock_part = "T00:00:00Z"
@@ -1079,7 +1082,7 @@ def _calcdate(arguments: list[JsValue], page: BrowserPage) -> JsValue:
         if len(pieces) < 2:
             raise JsError("no time part")
         time_parts = pieces[1].split(":")
-        clock_part = "T%s:%s:%sZ" % (time_parts[0], time_parts[1], "00" if len(time_parts) < 3 else time_parts[2])
+        clock_part = "T{}:{}:{}Z".format(time_parts[0], time_parts[1], "00" if len(time_parts) < 3 else time_parts[2])
     pieces = d1_text.split("-")
     order = {"ymd": (0, 1, 2), "mdy": (2, 0, 1), "dmy": (2, 1, 0)}[date_format]
     year, month, day = (pieces[index] if index < len(pieces) else "undefined" for index in order)
@@ -1087,7 +1090,7 @@ def _calcdate(arguments: list[JsValue], page: BrowserPage) -> JsValue:
     if seconds_per_unit is None:
         return "NaN"
     offset_seconds = to_number(offset) * seconds_per_unit
-    iso = "%s-%s-%s%s" % (year, month, day, clock_part)
+    iso = f"{year}-{month}-{day}{clock_part}"
     if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", iso):
         pieces_of_clock = [int(number) for number in re.split(r"[-T:Z]", iso) if number != ""]
         original_seconds = _javascript_date_seconds(*pieces_of_clock)
@@ -1112,20 +1115,20 @@ def _calcdate(arguments: list[JsValue], page: BrowserPage) -> JsValue:
     total_days, second_of_day = divmod(total_seconds, 86400)
     moved_year, moved_month, moved_day = _civil_from_days(total_days)
     moved = _Moment(moved_year, moved_month, moved_day, second_of_day // 3600, second_of_day // 60 % 60, second_of_day % 60)
-    result = "%d-%02d-%02d" % (moved.year, moved.month, moved.day)
+    result = f"{moved.year}-{moved.month:02d}-{moved.day:02d}"
     if format_return in ("mdy", "dmy"):
         # date_ymd2mdy / date_ymd2dmy split the text at every hyphen: a negative year makes four parts, and they give ''
         if moved.year < 0:
             result = ""
         elif format_return == "mdy":
-            result = "%02d-%02d-%d" % (moved.month, moved.day, moved.year)
+            result = f"{moved.month:02d}-{moved.day:02d}-{moved.year}"
         else:
-            result = "%02d-%02d-%d" % (moved.day, moved.month, moved.year)
+            result = f"{moved.day:02d}-{moved.month:02d}-{moved.year}"
     if datatype_return == "date":
         return result
     if datatype_return == "datetime_seconds":
-        return result + " %02d:%02d:%02d" % (moved.hour, moved.minute, moved.second)
-    return result + " %02d:%02d" % (moved.hour, moved.minute)
+        return result + f" {moved.hour:02d}:{moved.minute:02d}:{moved.second:02d}"
+    return result + f" {moved.hour:02d}:{moved.minute:02d}"
 
 
 def _nth_argument(arguments: list[JsValue], index: int) -> JsValue:
@@ -1417,7 +1420,7 @@ class BrowserPage:
     events_of_form: dict[str, set[str]]
     missing_codes: set[str]
     #: ``calculation`` for a calculated field, else branching.
-    mode: str = "branching"
+    mode: BrowserMode = "branching"
     #: What REDCap's server pipes into the logic for a smart variable before the page runs, as the text it substitutes (``'baseline_arm_1'``,
     #: ``1``, or the token itself when it is not piped). The caller supplies it (as the server's own lookup does for ``logic.py``).
     smart: dict[str, str] | None = None
@@ -1727,7 +1730,7 @@ def _evaluate(node, page: BrowserPage) -> JsValue:
 @dataclass
 class BrowserOutcome:
     #: 'ok', 'error' (JavaScript throws; the page leaves the field as it is) or 'unknown'.
-    status: str
+    status: BrowserStatus
     value: JsValue = None
     reason: str = ""
 
@@ -1758,7 +1761,7 @@ def evaluate(text: str, page: BrowserPage) -> BrowserOutcome:
     except RecursionError:
         return BrowserOutcome("unknown", reason="nesting too deep")
     except (ArithmeticError, ValueError, TypeError) as error:  # a numeric or conversion surprise is not something the page does: decline instead of crashing
-        return BrowserOutcome("unknown", reason="internal %s" % type(error).__name__)
+        return BrowserOutcome("unknown", reason=f"internal {type(error).__name__}")
 
 
 def shown(outcome: BrowserOutcome) -> bool | None:

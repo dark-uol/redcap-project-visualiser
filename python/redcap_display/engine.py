@@ -14,8 +14,8 @@ from typing import Any
 from collections.abc import Mapping
 
 from .browser_page import BrowserProject, build_page, evaluate_page, piped_environment, piped_smart
-from .logic import INSTANCE_NAMES, _parse_injected_now, _parse_injected_today
-from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityOutcome, _EVENT_NEIGHBOUR_NAMES, SESSION_DEFAULTS, build_model, evaluate_visibility_full
+from .logic import INSTANCE_NAMES, parse_injected_now, parse_injected_today
+from .visibility import CLASSIC_EVENT_NAME, Context, VisibilityInfo, VisibilityOutcome, EVENT_NEIGHBOUR_NAMES, SESSION_DEFAULTS, build_model, evaluate_visibility_full
 
 
 _HYPHENATED_SMART = re.compile(r"\[([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?::[^\]]*)?\]")   # ``[user-name]``, ``[form-url:demo]``
@@ -50,7 +50,7 @@ def _both_classic_keys(by_event: Mapping[str, Any], what: str) -> dict[str, Any]
     plain, named = by_event.get("", {}), by_event.get(CLASSIC_EVENT_NAME, {})
     for key in plain.keys() & named.keys():
         if not key.startswith("[") and _comparable(plain[key]) != _comparable(named[key]):
-            raise ValueError("%s of a project without events are given under both \"\" and \"%s\" and disagree at %r" % (what, CLASSIC_EVENT_NAME, key))
+            raise ValueError(f"{what} of a project without events are given under both \"\" and \"{CLASSIC_EVENT_NAME}\" and disagree at {key!r}")
     merged = {**plain, **named}
     return {**by_event, "": merged, CLASSIC_EVENT_NAME: dict(merged)}
 
@@ -71,8 +71,8 @@ def _refuse_metadata_without_validation_or_codes(project: Mapping[str, Any]) -> 
     for key in ("validation", "choices"):
         lacking = [str(item.get("variable", "?")) for item in project.get("fields", []) if key not in item]
         if lacking:
-            shown = ", ".join(lacking[:10]) + (" and %d more" % (len(lacking) - 10) if len(lacking) > 10 else "")
-            problems.append("%d field(s) have no %s key (%s)" % (len(lacking), key, shown))
+            shown = ", ".join(lacking[:10]) + (f" and {len(lacking) - 10} more" if len(lacking) > 10 else "")
+            problems.append(f"{len(lacking)} field(s) have no {key} key ({shown})")
     if problems:
         raise ValueError("the project metadata is out of date, so it would be read with the wrong semantics: " + "; ".join(problems)
                          + ". Build it as pythonMetadata() in src/lib/pythonEngine.ts does.")
@@ -235,10 +235,10 @@ class Engine:
         # no clock, as it is for ``evaluate`` (ClockUnknown), and stays unknown rather than invented
         today = data.get("today")
         if today is not None:
-            _parse_injected_today(today)
+            parse_injected_today(today)
         now = data.get("now") or None
         if now is not None:
-            _parse_injected_now(now)
+            parse_injected_now(now)
         pages: dict[str, Any] = {}
         info = self._model.event(event)
         for form in self._forms_of_event(event, info):
@@ -247,7 +247,7 @@ class Engine:
             for number in numbers:
                 smart = piped_smart(project, data.get("record", ""), event, form, number, saved, environment)
                 page = build_page(project, record, event, form, number, today=today, now=now, smart=smart, record_name=data.get("record") or None)
-                key = form if number is None else "%s#%d" % (form, number)
+                key = form if number is None else f"{form}#{number}"
                 pages[key] = {}
                 for result in evaluate_page(project, page):
                     if result["kind"] == "branching":
@@ -259,10 +259,12 @@ class Engine:
 
     def required_environment(self) -> list:
         """The smart variables the project's logic and annotations use that depend on the session or the server, not on the project or the record
-        (``[user-name]``, ``[user-fullname]``, ``[project-id]``, ``[survey-queue-url]`` ...): the ones the caller must supply, as ``values[""]["[name]"]`` for
-        ``evaluate`` or in ``environment`` for ``evaluate_browser``. Those with a REDCap-verified value of nothing (no role, no DAG, no survey, not a form or survey: ``SESSION_DEFAULTS``) are not listed. Logic that uses a listed one the caller leaves out is ``unknown``, never guessed."""
+        (``[user-name]``, ``[user-fullname]``, ``[project-id]``, ``[survey-queue-url]`` ...): the ones the caller must supply,
+        as ``values[""]["[name]"]`` for ``evaluate`` or in ``environment`` for ``evaluate_browser``. Those with a REDCap-verified value
+        of nothing (no role, no DAG, no survey, not a form or survey: ``SESSION_DEFAULTS``) are not listed. Logic that uses a listed one
+        the caller leaves out is ``unknown``, never guessed."""
         # the engine derives these from the model and the viewed event (or, for the page, from the record), so the caller never supplies them
-        derived_here = set(SESSION_DEFAULTS) | _EVENT_NEIGHBOUR_NAMES | {
+        derived_here = set(SESSION_DEFAULTS) | EVENT_NEIGHBOUR_NAMES | {
             "event-name", "event-label", "event-number", "arm-number", "arm-label", "record-name", "instrument-name", "instrument-label",
         } | INSTANCE_NAMES
         # nothing pipes these, so REDCap leaves them as written: a caller cannot supply them either (``event-1`` is not an event smart variable)

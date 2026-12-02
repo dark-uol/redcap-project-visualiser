@@ -30,7 +30,7 @@ class _LookupWithoutToday:
 
 
 def days_between(start, today):
-    return evaluate_condition('datediff("%s", "today", "d") = 0' % start, _Lookup(today)).result
+    return evaluate_condition(f'datediff("{start}", "today", "d") = 0', _Lookup(today)).result
 
 
 class InjectedClock(unittest.TestCase):
@@ -46,7 +46,7 @@ class InjectedClock(unittest.TestCase):
     def test_without_an_injected_date_the_system_clock_is_used(self):
         today = datetime.date.today().isoformat()
         for lookup in (_Lookup(None), _LookupWithoutToday()):
-            self.assertIs(evaluate_condition('datediff("%s", "today", "d") = 0' % today, lookup).result, True)
+            self.assertIs(evaluate_condition(f'datediff("{today}", "today", "d") = 0', lookup).result, True)
 
     def test_a_bad_injected_date_is_an_error_not_a_silent_fallback(self):
         for bad in ("2021-02-30", "2021-13-01", "21-06-15", "2021/06/15", "0999-01-01", "2021-6-5", "today", ""):

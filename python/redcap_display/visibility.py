@@ -10,10 +10,10 @@ from __future__ import annotations
 import re
 from functools import cached_property, lru_cache
 from dataclasses import dataclass, field as dataclass_field
-from typing import Any
-from collections.abc import Callable, Mapping
+from typing import Any, Literal
+from collections.abc import Callable, Mapping, Set
 
-from .logic import calculation_refusal, references_unknown_event, LogicFieldRef, LogicLookup, PhpError, evaluate_calculation, evaluate_condition, evaluate_value, is_space, _piped_text_expression
+from .logic import calculation_refusal, references_unknown_event, LogicFieldRef, LogicLookup, PhpError, evaluate_calculation, evaluate_condition, evaluate_value, is_space, piped_text_expression
 
 #: The key of the values bucket that applies in every event.
 ANY_EVENT = ""
@@ -22,6 +22,8 @@ MAX_ROUNDS = 50
 CLASSIC_EVENT_NAME = "event_1_arm_1"
 
 WhatIfValue = str | list[str]
+VisibilityState = Literal["shown", "hidden", "unknown"]
+VisibilityMode = Literal["form", "survey"]
 
 
 def _checked_codes(value: WhatIfValue | None) -> list[str]:
@@ -229,7 +231,7 @@ class MissingInput:
 
 @dataclass
 class VisibilityInfo:
-    state: str  # 'shown' | 'hidden' | 'unknown'
+    state: VisibilityState
     #: Short human-readable reasons, e.g. 'branching logic false', '@HIDDEN-SURVEY', 'form hidden by form display logic'.
     reasons: list[str] = dataclass_field(default_factory=list)
     #: Values needed to decide, deduplicated by variable and event, in order of first appearance.
@@ -243,7 +245,7 @@ class VisibilityInfo:
 class Context:
     #: Values by event id. The key '' (ANY_EVENT) holds values that apply in every event; an event's own value wins over ''.
     values: Mapping[str, Mapping[str, WhatIfValue]]
-    mode: str = "form"  # 'survey' | 'form'
+    mode: VisibilityMode = "form"
     #: Unique event name the record is viewed in, or None when not chosen.
     event: str | None = None
     #: The date ``"today"`` means in logic, as ``YYYY-MM-DD``. None: the system clock's local date, so set it when results must be reproducible.
@@ -433,6 +435,9 @@ def _matching_parenthesis(text: str, open_index: int) -> int:
     return -1
 
 
+matching_parenthesis = _matching_parenthesis
+
+
 _TAG_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 
 
@@ -501,7 +506,7 @@ def parse_action_tags(annotation: str) -> tuple[_Tag | _If, ...]:
 
 @dataclass
 class _Contribution:
-    state: str
+    state: VisibilityState
     reasons: list[str]
     missing: list[MissingInput]
 
@@ -542,7 +547,7 @@ def _combine(parts: list[_Contribution]) -> _Contribution:
     return _Contribution(state, reasons, missing)
 
 
-def _tag_contribution(annotation: str, mode: str, evaluate: Evaluate, cell: Cell | None, form: str | None = None) -> _Contribution:
+def _tag_contribution(annotation: str, mode: VisibilityMode, evaluate: Evaluate, cell: Cell | None, form: str | None = None) -> _Contribution:
     """``form`` is the field's form: REDCap resolves ``@IF`` with the page's form (``Form::replaceIfActionTag``), so ``[instrument-name]`` and ``[first-instance]`` read it."""
     parts: list[_Contribution] = []
     for item in parse_action_tags(annotation):
@@ -642,10 +647,7 @@ def _form_node_info(index: _ModelIndex, node_id: str, context: Context, evaluate
     # REDCap keeps a form available once it has data (its status is not blank), whatever the rules say (the project default)
     if context.complete and context.fdl_keep_filled:
         form_variables = index.form_variables.get(node.form, set())  # includes <form>_complete
-        if cell is None:
-            row = context.values.get(context.event if context.event is not None else ANY_EVENT, {})
-        else:
-            row = (context.instances_of(context.event, node.form) or {}).get(cell.instance, {})
+        row = context.values.get(context.event if context.event is not None else ANY_EVENT, {}) if cell is None else (context.instances_of(context.event, node.form) or {}).get(cell.instance, {})
         # a form with any stored value has a status (REDCap counts it as incomplete at least), a form with none is blank
         record_identifier = model.primary_key   # stored too, but not data (``Records::formHasData`` leaves it out)
         if any(name in form_variables and name != record_identifier and row[name] not in (None, "", []) for name in row):
@@ -711,7 +713,7 @@ _NUMERIC_VALIDATIONS = re.compile(r"(?:number|float|integer|int)(?:_[0-9a-z_]+)?
 _NUMERIC_CODE = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 
 
-def wraps_in_chk_null(field: FieldInfo | None, with_code: bool, missing_codes: set[str] = frozenset()) -> bool:  # type: ignore[assignment]
+def wraps_in_chk_null(field: FieldInfo | None, with_code: bool, missing_codes: Set[str] = frozenset()) -> bool:
     """Does REDCap read this field through ``chkNull`` (a blank or non-number becomes NaN)? Numeric validation, calculated, slider,
     yes/no, true/false and file fields, a multiple choice field whose codes are all numbers, and every checkbox option."""
     if field is None:
@@ -733,7 +735,8 @@ def smart_key(name: str) -> str:
 
 #: The session and server smart variables whose value is "nothing" when the thing does not exist: no role, no survey (the project and record of
 #: a pipeline). ``record-dag-name``/``-label``/``-id`` are not here: whether a record is in a data access group, and which, is a fact about that record
-#: that nothing in the project or its export says, so the caller supplies them (blank for a record in no group) and, left out, they are unknown. REDCap pipes exactly these (``tests/redcap_env_vectors.json``); the identity ones (``user-name``, ``project-id``, ``redcap-version``,
+#: that nothing in the project or its export says, so the caller supplies them (blank for a record in no group) and, left out, they are unknown.
+#: REDCap pipes exactly these (``tests/redcap_env_vectors.json``); the identity ones (``user-name``, ``project-id``, ``redcap-version``,
 #: ``event-id``, urls) differ per installation and stay the caller's.
 SESSION_DEFAULTS = {
     "user-role-label": "", "user-role-name": "", "user-role-id": "", "user-dag-name": "", "user-dag-label": "", "user-dag-id": "",
@@ -745,11 +748,12 @@ SESSION_DEFAULTS = {
 
 def event_label_of(event: EventInfo) -> str:
     """``[event-label]``: the event's name as REDCap shows it. An ODM export writes it as ``Name (Arm N: arm name)``; piping gives just ``Name``."""
-    suffix = " (Arm %s: %s)" % (event.arm, event.arm_name)
+    suffix = f" (Arm {event.arm}: {event.arm_name})"
     return event.label[: -len(suffix)] if suffix.strip() != "(Arm :)" and event.label.endswith(suffix) else event.label
 
 
 _EVENT_NEIGHBOUR_NAMES = frozenset(prefix + "-event-" + kind for prefix in ("first", "last", "previous", "next") for kind in ("name", "label"))
+EVENT_NEIGHBOUR_NAMES = _EVENT_NEIGHBOUR_NAMES
 
 
 def neighbour_event(model: Model, viewed: EventInfo, name: str) -> EventInfo | None:
@@ -856,7 +860,7 @@ def _calcdate_expression(inside: str, datatype: str) -> str:
     pieces = split_top_level(inside)
     while len(pieces) < 3:
         pieces.append("'d'")
-    return "calcdate(%s, '%s')" % (", ".join(pieces[:3]), datatype)
+    return "calcdate({}, '{}')".format(", ".join(pieces[:3]), datatype)
 
 
 _DEFAULT_TAG = re.compile(r"@DEFAULT\s*=\s*(?:'([^']+)'|\"([^\"]+)\")")   # REDCap's getValueInQuotesActionTag: quoted, not empty, case-sensitive
@@ -1145,19 +1149,21 @@ class _Evaluator:
                 changed = True
             if instance is None and not changed:
                 return None
-            written = "".join("[%s]" % token for token in base)
+            written = "".join(f"[{token}]" for token in base)
             if instance is not None and len(base) == 2 and base[0] not in self.known_event_ids and base[0] != "unsupported_event":
                 base[0] = self.piping_events[0].id   # an event the project does not have means its first
-                written = "".join("[%s]" % token for token in base)
-            piece = _piped_text_expression(written, self.known_event_ids, self.checkbox_names, self.field_names, self.model.missing_labels, self.choice_labels, self.piping_events[0].id)[len("concat(") : -1]
+                written = "".join(f"[{token}]" for token in base)
+            piece = piped_text_expression(
+                written, self.known_event_ids, self.checkbox_names, self.field_names, self.model.missing_labels, self.choice_labels, self.piping_events[0].id
+            )[len("concat(") : -1]
             if instance is None:
                 return [piece] + ([suffix] if suffix else [])
             if re.fullmatch(r'"(?:[^"\\]|\\.)*"', piece):
                 return [literal(run_text)]   # names no field: left as written
             name = base[-1].split("(")[0].split(":")[0]
-            return [re.sub(r"(\[%s(?:\([^()\]]*\))?\])" % re.escape(name), lambda found: found.group(1) + "[%s]" % instance, piece)]
+            return [re.sub(rf"(\[{re.escape(name)}(?:\([^()\]]*\))?\])", lambda found: found.group(1) + f"[{instance}]", piece)]
 
-        return _piped_text_expression(text, self.known_event_ids, self.checkbox_names, self.field_names, self.model.missing_labels, self.choice_labels, self.piping_events[0].id, rewrite)
+        return piped_text_expression(text, self.known_event_ids, self.checkbox_names, self.field_names, self.model.missing_labels, self.choice_labels, self.piping_events[0].id, rewrite)
 
     def piped_value(self, text: str, cell: Cell | None, event: str | None, form: str | None) -> tuple[str | None, list[MissingInput]]:
         """What REDCap's drawn form puts in a field for the text of ``@DEFAULT``/``@SETVALUE`` (line breaks made real), or None when an input is not
@@ -1481,7 +1487,7 @@ class _Evaluator:
                 target_form = name[len("form-url:"):]
                 in_repeating_event = self.viewed_event is not None and self.viewed_event.repeating
                 number = cell.instance if cell is not None and (in_repeating_event or cell.form == target_form) else 1
-                return "%sredcap_v%s/DataEntry/index.php?pid=%s&page=%s&id=%s&event_id=%s&instance=%d" % (base, version, project_id, target_form, self.context.record, event_id, number)
+                return f"{base}redcap_v{version}/DataEntry/index.php?pid={project_id}&page={target_form}&id={self.context.record}&event_id={event_id}&instance={number}"
         if value is None and self.context.complete and name in SESSION_DEFAULTS:
             return SESSION_DEFAULTS[name]   # a pipeline has no role, DAG or survey unless the caller says otherwise
         return _joined(value)

@@ -12,7 +12,7 @@ from redcap_display.visibility import top_level_default
 
 VALID = "9434765919"
 INVALID = "9434765918"  # the same number with a wrong check digit
-WEIGHTED_SUM = " + ".join("(mid([nhs_copy],%d,1)*%d)" % (position, 11 - position) for position in range(1, 10))
+WEIGHTED_SUM = " + ".join(f"(mid([nhs_copy],{position},1)*{11 - position})" for position in range(1, 10))
 
 
 def field(variable, form, branching="", annotation="", calc=""):

@@ -75,7 +75,10 @@ def replay(data=None, build=False, vectors_file: str = "redcap_browser_vectors.j
             longitudinal=bool(project.model.events),
         )
         if build:
-            page = build_page(project, records[page_data["record"]], page_data["event"], page_data["form"], page_data["instance"], today=data["today"], now=noon(data), smart=page_data.get("smart"), record_name=page_data["record"])
+            page = build_page(
+                project, records[page_data["record"]], page_data["event"], page_data["form"], page_data["instance"],
+                today=data["today"], now=noon(data), smart=page_data.get("smart"), record_name=page_data["record"],
+            )
         for result in page_data["results"]:
             calculation = result["kind"] != "branching"
             page.mode = "calculation" if calculation else "branching"
@@ -94,8 +97,13 @@ def replay(data=None, build=False, vectors_file: str = "redcap_browser_vectors.j
             else:
                 verdict = "match" if stored(outcome, result["kind"] == "calc") == result["value"] else "MISMATCH"
             tally[verdict] += 1
-            rows.append({"record": page_data["record"], "form": page_data["form"], "field": result["field"], "verdict": verdict, "logic": logic, "kind": result["kind"], "event": page_data["event"], "instance": page_data["instance"], "reason": outcome.reason,
-                         "expected": result.get("shown", result.get("value")), "got": (shown(outcome) if not calculation else stored(outcome, result["kind"] == "calc"))})
+            rows.append(
+                {
+                    "record": page_data["record"], "form": page_data["form"], "field": result["field"], "verdict": verdict, "logic": logic,
+                    "kind": result["kind"], "event": page_data["event"], "instance": page_data["instance"], "reason": outcome.reason,
+                    "expected": result.get("shown", result.get("value")), "got": shown(outcome) if not calculation else stored(outcome, result["kind"] == "calc"),
+                }
+            )
     return tally, rows
 
 
@@ -133,7 +141,10 @@ def replay_pages(data=None, vectors_file: str = "redcap_browser_vectors.json") -
                 tally["smart supplied"] += 1
                 continue
             tally["smart match" if smart.get(name) == text else "smart DIFFER"] += 1
-        page = build_page(project, records[page_data["record"]], page_data["event"], page_data["form"], page_data["instance"], today=data["today"], now=noon(data), smart=smart, record_name=page_data["record"])
+        page = build_page(
+            project, records[page_data["record"]], page_data["event"], page_data["form"], page_data["instance"],
+            today=data["today"], now=noon(data), smart=smart, record_name=page_data["record"],
+        )
         for hf in set(page_data["inputs"]) | set(page.inputs):
             expected, built = page_data["inputs"].get(hf, {}), page.inputs.get(hf, {})
             for name in set(expected) | set(built):

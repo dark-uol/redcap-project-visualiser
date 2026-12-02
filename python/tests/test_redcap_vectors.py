@@ -6,8 +6,10 @@ three records, and about 500 pieces of logic. REDCap evaluated each one for ever
 see ``php-oracle/README.md``.
 
 What is checked: branching logic (``REDCap::evaluateLogic``, the server's own reading of it: true unless the result is ``false``),
-calculated fields (``Calculate::calculateMultipleFields``), ``@CALCTEXT``/``@CALCDATE``/``@IF``, the value a drawn form puts in a field for ``@DEFAULT`` (only when the form has no data) and ``@SETVALUE`` (``Piping::replaceVariablesInLabel``), form display logic
-(``FormDisplayLogic::getEventFormsState``), field and event and instance references, and smart variables. Not covered here: the tags that only change how a field is drawn (``@HIDDEN`` itself is checked in ``test_redcap_tag_vectors.py``).
+calculated fields (``Calculate::calculateMultipleFields``), ``@CALCTEXT``/``@CALCDATE``/``@IF``, the value a drawn form puts in a field for
+``@DEFAULT`` (only when the form has no data) and ``@SETVALUE`` (``Piping::replaceVariablesInLabel``), form display logic
+(``FormDisplayLogic::getEventFormsState``), field and event and instance references, and smart variables. Not covered here: the tags that only
+change how a field is drawn (``@HIDDEN`` itself is checked in ``test_redcap_tag_vectors.py``).
 """
 
 import collections
@@ -54,7 +56,7 @@ class ServerChecks:
         # purpose (unsupported "invalid-utf8"); the replay counts those as "declined: invalid UTF-8", not unknown, and only when the logic module gives that reason.
         undecided = [(row["probe"], row["logic"]) for row in self.rows if row["verdict"] == "unknown"]
         left = [pair for pair in undecided if pair not in deliberate]
-        self.assertEqual(left[:10], [], "%d undecided: %s" % (len(left), ", ".join(sorted({probe for probe, _logic in left}))))
+        self.assertEqual(left[:10], [], f"{len(left)} undecided: {', '.join(sorted({probe for probe, _logic in left}))}")
 
     def test_every_calculation_without_a_value_has_a_reason_and_is_compared(self):
         without_value = [row for row in self.rows if "reason" in row]

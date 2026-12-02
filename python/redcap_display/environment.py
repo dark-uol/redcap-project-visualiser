@@ -34,7 +34,7 @@ def environment_from_api(url: str, token: str, post: Post | None = None, usernam
     """
     ask = post or _post_json
     project = ask(url, {"token": token, "content": "project"}) or {}
-    me = ask(url, {"token": token, "content": "user"}) or []
+    users = ask(url, {"token": token, "content": "user"}) or []
     version = ask(url, {"token": token, "content": "version"})
     events: list[Mapping[str, Any]] = ask(url, {"token": token, "content": "event"}) or []
     environment: dict[str, str] = {}
@@ -47,12 +47,12 @@ def environment_from_api(url: str, token: str, post: Post | None = None, usernam
         if project.get("project_title") is not None:
             environment["project-title"] = str(project["project_title"])
     current = None
-    if isinstance(me, list) and me:
+    if isinstance(users, list) and users:
         # REDCap's API does not say which user a token belongs to: name them with ``username``; otherwise, when the token sees one user, that one
-        named = [user for user in me if user.get("username") == username] if username is not None else (me if len(me) == 1 else [])
+        named = [user for user in users if user.get("username") == username] if username is not None else (users if len(users) == 1 else [])
         current = named[0] if named else None
     if username is not None and current is None:
-        warnings.warn("username %r was not found in the fetched user list; user values are unavailable" % username, UserWarning, stacklevel=2)
+        warnings.warn(f"username {username!r} was not found in the fetched user list; user values are unavailable", UserWarning, stacklevel=2)
     if isinstance(current, Mapping):
         environment["user-name"] = str(current.get("username", ""))
         environment["user-fullname"] = (str(current.get("firstname", "")) + " " + str(current.get("lastname", ""))).strip()

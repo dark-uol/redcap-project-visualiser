@@ -62,8 +62,8 @@ def compact_ids(rows: list[dict[str, Any]], verdicts: Any = ("MISMATCH",), limit
     for row in rows:
         if row["verdict"] in verdicts:
             counts[row["probe"]] = counts.get(row["probe"], 0) + 1
-    shown = ["%s x%d" % (probe, number) if number > 1 else probe for probe, number in sorted(counts.items())]
-    return "%d rows, %d probes: %s%s" % (sum(counts.values()), len(counts), ", ".join(shown[:limit]), " ..." if len(shown) > limit else "")
+    shown = [f"{probe} x{number}" if number > 1 else probe for probe, number in sorted(counts.items())]
+    return f"{sum(counts.values())} rows, {len(counts)} probes: {', '.join(shown[:limit])}{' ...' if len(shown) > limit else ''}"
 
 
 def context_for(vectors: dict[str, Any], record: dict[str, Any], event: str, keep_filled: bool = False) -> dict[str, Any]:
@@ -162,7 +162,7 @@ def replay(vectors: dict[str, Any]) -> list[dict[str, Any]]:
             if key not in cache_fdl:
                 cache_fdl[key] = engine_with_form_logic.evaluate_full(context_for(vectors, records[result["record"]], result["event"], keep))
             outcome = cache_fdl[key]
-        field = probe["field"] if result["instance"] is None else "%s#%d" % (probe["field"], result["instance"])
+        field = probe["field"] if result["instance"] is None else f"{probe['field']}#{result['instance']}"
         row = {"probe": result["probe"], "logic": probe["logic"], "kind": probe["kind"], "record": result["record"], "event": result["event"], "instance": result["instance"]}
         absent = {"state": "absent"}   # the engine gave no result for this field at all: a disagreement, reported, not a crash
         if result["type"] is None and probe["kind"] == "branching" or result["threw"] or result.get("errors"):
@@ -247,7 +247,7 @@ def replay_tags(vectors: dict[str, Any]) -> list[dict[str, Any]]:
             context = context_for(with_project, records[result["record"]], result["event"])
             context["now"] = vectors["today"] + " 12:00:00"
             cache[key] = engine.evaluate_full(context)
-        field = probe["field"] if result["instance"] is None else "%s#%d" % (probe["field"], result["instance"])
+        field = probe["field"] if result["instance"] is None else f"{probe['field']}#{result['instance']}"
         got = cache[key]["derived"].get(field)
         expected = result["value"] or ""
         clock_kept = None

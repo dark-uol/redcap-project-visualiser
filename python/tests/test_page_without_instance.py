@@ -20,8 +20,8 @@ class WithoutEvents(unittest.TestCase):
     def test_all_three_read_blank(self):
         page = make_page(["e"])
         for name in ("current-instance", "previous-instance", "next-instance"):
-            self.assertTrue(shown(evaluate("[rv][%s] = ''" % name, page)), name)
-            self.assertFalse(shown(evaluate("[a][%s]" % name, page)), name)   # blank, not chkNull's truthy 'NaN'
+            self.assertTrue(shown(evaluate(f"[rv][{name}] = ''", page)), name)
+            self.assertFalse(shown(evaluate(f"[a][{name}]", page)), name)   # blank, not chkNull's truthy 'NaN'
         page.mode = "calculation"
         self.assertEqual(stored(evaluate("[a][current-instance]", page)), "")
 

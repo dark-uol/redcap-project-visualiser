@@ -17,9 +17,14 @@ class AgainstRedcap(unittest.TestCase):
             self.assertEqual(clock_fill(case["tag"], case["fv"], self.vectors["today"], self.vectors["now"]), case["value"], case)
 
     def test_the_engine_fills_a_blank_field_and_leaves_a_set_one(self):
-        engine = Engine({"forms": [{"id": "f"}], "events": [], "formLogic": [], "missingDataCodes": [],
-                         "fields": [{"variable": "id", "type": "text", "form": "f", "validation": "", "choices": []}, {"variable": "d", "type": "text", "form": "f", "validation": "date_dmy", "choices": [], "annotation": "@TODAY"},
-                                    {"variable": "t", "type": "text", "form": "f", "validation": "datetime_ymd", "choices": [], "annotation": "@NOW-SERVER @HIDDEN-PDF"}]})
+        engine = Engine({
+            "forms": [{"id": "f"}], "events": [], "formLogic": [], "missingDataCodes": [],
+            "fields": [
+                {"variable": "id", "type": "text", "form": "f", "validation": "", "choices": []},
+                {"variable": "d", "type": "text", "form": "f", "validation": "date_dmy", "choices": [], "annotation": "@TODAY"},
+                {"variable": "t", "type": "text", "form": "f", "validation": "datetime_ymd", "choices": [], "annotation": "@NOW-SERVER @HIDDEN-PDF"},
+            ],
+        })
         context = {"values": {"": {}}, "today": self.vectors["today"], "now": self.vectors["now"], "derive": True, "complete": True}
         derived = engine.evaluate_full(context)["derived"]
         self.assertEqual(derived["d"], "29-02-2024")

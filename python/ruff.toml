@@ -2,11 +2,7 @@ target-version = "py314"
 line-length = 200
 
 [lint]
-select = ["F", "E9", "B", "UP", "SIM"]
-ignore = [
-    "UP031",  # Large existing printf-formatting migration.
-    "SIM108",  # Existing rewrites are marked unsafe and span protected files.
-]
+select = ["F", "E9", "B", "UP", "SIM", "E501"]
 
 [lint.per-file-ignores]
 "redcap_display/browser.py" = ["SIM210", "SIM905"]

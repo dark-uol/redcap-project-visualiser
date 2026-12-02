@@ -1,4 +1,5 @@
-"""The browser module against REDCap 16.0.56's page JavaScript, on the longitudinal project whose one repeating form is used in two events, with instances saved in only one of them (``synth_project.py build crossevent``): ``redcap_crossevent_browser_vectors.json``.
+"""The browser module against REDCap 16.0.56's page JavaScript, on the longitudinal project whose one repeating form is used in two events,
+with instances saved in only one of them (``synth_project.py build crossevent``): ``redcap_crossevent_browser_vectors.json``.
 
 The same checks as ``test_redcap_browser_vectors.py`` (``BrowserChecks``), on the pages of that project. See ``php-oracle/README.md``.
 """

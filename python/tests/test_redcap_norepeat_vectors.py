@@ -1,4 +1,5 @@
-"""The engine against REDCap 16.0.56 itself, on the longitudinal project with two events and nothing repeating (``synth_project.py build norepeat``; ``[a][current-instance]`` where no form or event repeats): ``redcap_norepeat_vectors.json``.
+"""The engine against REDCap 16.0.56 itself, on the longitudinal project with two events and nothing repeating
+(``synth_project.py build norepeat``; ``[a][current-instance]`` where no form or event repeats): ``redcap_norepeat_vectors.json``.
 
 Recorded by the same oracle and replayed by the same checks (``ServerChecks`` in ``test_redcap_vectors.py``). See ``php-oracle/README.md``.
 """

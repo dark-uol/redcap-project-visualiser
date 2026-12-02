@@ -46,7 +46,7 @@ class InstanceReferences(unittest.TestCase):
 
     def test_the_five_instance_names_are_understood(self):
         for name in ("current-instance", "previous-instance", "next-instance", "first-instance", "last-instance"):
-            self.assertEqual(self.ref("[a][%s]" % name).instance, name)
+            self.assertEqual(self.ref(f"[a][{name}]").instance, name)
 
     def test_without_an_instance_a_reference_is_what_it_always_was(self):
         self.assertEqual(self.ref("[a][b]"), LogicFieldRef("b", "", "a", ""))
@@ -94,7 +94,7 @@ class RepeatingInstrument(unittest.TestCase):
         self.result = states(self.engine, self.CONTEXT)
 
     def of(self, variable):
-        return [self.result["%s#%d" % (variable, number)] for number in (1, 2, 3)]
+        return [self.result[f"{variable}#{number}"] for number in (1, 2, 3)]
 
     def test_a_field_of_a_repeating_form_has_a_result_per_instance(self):
         self.assertEqual(self.of("symptom_detail"), ["shown", "hidden", "shown"])
@@ -150,7 +150,7 @@ class CurrentInstanceWhereNothingRepeats(unittest.TestCase):
     ENGINE = Engine({
         "forms": [{"id": "demo"}],
         "fields": [{**field("record_id", "demo"), "validation": ""}, {**field("a", "demo"), "validation": "number"}] + [
-            field("p%d" % index, "demo", branching=logic) for index, logic in enumerate(
+            field(f"p{index}", "demo", branching=logic) for index, logic in enumerate(
                 ["[a][current-instance] = ''", "[a][current-instance] = 5", "[a][current-instance] + 1", "[a][current-instance] = [a]", "[a] = 5"])],
         "formLogic": [], "missingDataCodes": [],
         "events": [{"id": EVENT, "label": "Baseline", "arm": "1", "armName": "Arm 1", "forms": ["demo"]}],

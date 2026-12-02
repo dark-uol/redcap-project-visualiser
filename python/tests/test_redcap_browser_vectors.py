@@ -43,7 +43,7 @@ class BrowserChecks:
     def test_every_decided_answer_is_the_pages(self):
         wrong = [row for row in self.rows if row["verdict"] == "MISMATCH"]
         self.assertEqual([(row["logic"], row["kind"], row["event"], row["instance"], row["expected"], row["got"]) for row in wrong[:15]], [],
-                         "%d rows; fields (record/form/field): %s" % (len(wrong), sorted({"%s/%s/%s" % (row["record"], row["form"], row["field"]) for row in wrong})[:40]))
+                         f"{len(wrong)} rows; fields (record/form/field): {sorted({'{}/{}/{}'.format(row['record'], row['form'], row['field']) for row in wrong})[:40]}")
 
     def test_most_answers_are_decided(self):
         self.assertGreater(self.tally["match"], self.minimum_matches)
@@ -67,7 +67,7 @@ class BrowserChecks:
 
     def test_a_whole_page_evaluated_as_the_engine_does_it_is_the_pages(self):
         tally, rows = self.page_tally, self.page_rows
-        self.assertEqual(rows[:10], [], "%d mismatches" % tally["MISMATCH"])
+        self.assertEqual(rows[:10], [], f"{tally['MISMATCH']} mismatches")
         self.assertEqual(tally["MISMATCH"], 0)
         self.assertGreater(tally["match"], self.minimum_page_matches)
 
@@ -86,7 +86,7 @@ class BrowserChecks:
             answer = engine.evaluate_browser({
                 "event": page["event"], "record": page["record"], "values": record["events"], "instances": record["repeat"], "today": self.vectors["today"], "now": self.vectors["today"] + " 12:00:00",
                 "environment": {**plain_environment(page["smart"]), "redcap-base-url": BASE_URL},
-            })["pages"].get(page["form"] if page["instance"] is None else "%s#%d" % (page["form"], page["instance"]), {})
+            })["pages"].get(page["form"] if page["instance"] is None else f"{page['form']}#{page['instance']}", {})
             for result in page["results"]:
                 got = answer.get(result["field"], {"state": "absent"})   # no answer at all is a disagreement, listed with the rest
                 if result["status"] != "ok" or got.get("status") == "unknown" or got.get("state") == "unknown":
@@ -94,8 +94,8 @@ class BrowserChecks:
                 expected = ("shown" if result["shown"] else "hidden") if result["kind"] == "branching" else result["value"]
                 compared += 1
                 if (got["state"] if result["kind"] == "branching" else got.get("value")) != expected:
-                    differing.append("%s/%s/%s" % (page["record"], page["form"], result["field"]))
-        self.assertEqual(differing[:20], [], "%d differ (record/form/field)" % len(differing))
+                    differing.append("{}/{}/{}".format(page["record"], page["form"], result["field"]))
+        self.assertEqual(differing[:20], [], f"{len(differing)} differ (record/form/field)")
         self.assertGreater(compared, self.minimum_page_matches)
 
 

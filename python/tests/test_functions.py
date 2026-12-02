@@ -73,7 +73,7 @@ class ExceptionalResults(unittest.TestCase):
         self.assertEqual(calculate("roundup([n],30)", {"n": "3.5"}), "3.5")
         self.assertEqual(calculate("rounddown([n],30)", {"n": "3.5"}), "3.5")
         for name in ("roundup", "rounddown"):
-            self.assertEqual(calculate("%s([n],-400)" % name, {"n": "3.5"}), "")   # NaN
+            self.assertEqual(calculate(f"{name}([n],-400)", {"n": "3.5"}), "")   # NaN
 
     def test_power_overflow_and_domain(self):
         for text in ("([a])^(1000)", "(10)^(400)", "pow(10,400)", "(0)^(-1)"):
@@ -104,7 +104,7 @@ class ExceptionalResults(unittest.TestCase):
             ("[dymd], 1000000, 'M'", "85365-12-31"),
         ]
         for arguments, expected in cases:
-            self.assertEqual(value_of("calcdate(%s, 'date')" % arguments, values), expected, arguments)
+            self.assertEqual(value_of(f"calcdate({arguments}, 'date')", values), expected, arguments)
         self.assertEqual(value_of("calcdate('2024-02-29', 1, 'y')"), "2025-02-28")
         self.assertEqual(value_of("calcdate('2024-02-10 23:30', 1, 'h', 'datetime')"), "2024-02-11 00:30")
 
@@ -134,7 +134,7 @@ class Nesting(unittest.TestCase):
     def nested(depth):
         text = "0"
         for level in range(1, depth + 1):
-            text = "if([a]=%d,%d,%s)" % (level, level, text)
+            text = f"if([a]={level},{level},{text})"
         return text
 
     def test_one_hundred_levels(self):
@@ -220,7 +220,7 @@ class TimesAndDates(unittest.TestCase):
     def test_a_blank_time_is_nan(self):
         values = {"t1": "08:00", "t2": ""}
         for unit in ("h", "s"):
-            self.assertEqual(calculate("datediff([t1],[t2],'%s')" % unit, values), "")
+            self.assertEqual(calculate(f"datediff([t1],[t2],'{unit}')", values), "")
         self.assertFalse(condition("datediff([t1],[t2],'h') > 4", values))
         self.assertEqual(calculate("datediff([t1],'10:30','h')", values), "2.5")
 

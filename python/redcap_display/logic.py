@@ -19,7 +19,7 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Protocol
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 LogicValue = str | int | float | bool | None
 
@@ -110,9 +110,25 @@ class LogicLookup(Protocol):
 
     def smart(self, name: str) -> str | None: ...
 
-    # Optionally, a ``today(self) -> str | None`` method returns the date ``"today"`` means, as ``YYYY-MM-DD``
-    # (year 1000 to 9999). Without one the system clock's local date is used, so a result depends on when it is computed:
-    # inject a date wherever results must be reproducible.
+
+
+class LogicLookupHooks(Protocol):
+    """Optional extensions a lookup may provide; each is detected at runtime, so none is required by ``LogicLookup``.
+
+    ``today`` and ``now`` provide reproducible clocks. The others describe missing codes, piping, field wrappers, and date formats.
+    """
+
+    def today(self) -> str | None: ...
+
+    def now(self) -> str | None: ...
+
+    def missing_codes(self) -> Iterable[str]: ...
+
+    def replaced_by_blank_literal(self, ref: LogicFieldRef) -> bool: ...
+
+    def chk_null(self, ref: LogicFieldRef) -> bool: ...
+
+    def date_order(self, ref: LogicFieldRef) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -158,7 +174,7 @@ class _Binary:
 @dataclass(frozen=True)
 class _Call:
     name: str
-    args: tuple
+    args: tuple[LogicExpression, ...]
 
 
 @dataclass(frozen=True)
@@ -215,7 +231,7 @@ _INSTANCE_NUMBER = re.compile(r"[0-9]+")
 _OPERATORS = ["<>", "!=", "<=", ">=", "==", "&&", "||", "=", "<", ">", "+", "-", "*", "/", "^", "!"]
 
 # A token is a tuple: (type, value). Types: number, string, field, smart, word, operator, open, close, comma.
-_Token = tuple
+_Token = tuple[str, str | LogicFieldRef]
 
 
 def _read_bracket(text: str, position: int):
@@ -557,8 +573,10 @@ def _deep_recursion():
 
 @functools.lru_cache(maxsize=4096)
 def parse_logic(text: str) -> LogicExpression:
-    """Parse REDCap logic (cached by text: the tree is immutable, and the same logic is judged for every cell and round). Never raises: unparseable input (or nesting too deep to follow) yields an expression that evaluates to
-    unknown, unsupported ``syntax``."""
+    """Parse REDCap logic (cached by text: the tree is immutable, and the same logic is judged for every cell and round).
+
+    Never raises: unparseable input (or nesting too deep to follow) yields an expression that evaluates to unknown, unsupported ``syntax``.
+    """
     try:
         with _deep_recursion():
             invalid_octal: list[str] = []
@@ -663,7 +681,7 @@ def php_to_text(value: PhpValue) -> str:
             return "INF" if value > 0 else "-INF"
         if value == 0:
             return "-0" if math.copysign(1.0, value) < 0 else "0"
-        text = "%.14G" % value
+        text = f"{value:.14G}"
         if "E" in text:
             mantissa, exponent = text.split("E")
             if "." not in mantissa:
@@ -794,7 +812,7 @@ def _parse_injected_today(text: str) -> str:
         year, month, day = int(match.group(1)), int(match.group(2)), int(match.group(3))
         if year >= 1000 and 1 <= month <= 12 and 1 <= day <= calendar.monthrange(year, month)[1]:
             return text
-    raise InvalidClock('today must be a calendar date written YYYY-MM-DD (year 1000 to 9999), not "%s"' % text)
+    raise InvalidClock(f'today must be a calendar date written YYYY-MM-DD (year 1000 to 9999), not "{text}"')
 
 
 def _today_of(lookup: LogicLookup) -> Today:
@@ -835,8 +853,8 @@ def _parse_injected_now(text: str) -> str:
     """An injected ``now`` (``YYYY-MM-DD HH:MM[:SS]``) as ``YYYY-MM-DD HH:MM:SS``; raises InvalidClock on anything else."""
     match = _INJECTED_NOW.fullmatch(text)
     if match and int(match.group(2)) < 24 and int(match.group(3)) < 60 and int(match.group(4) or 0) < 60:
-        return "%s %s:%s:%s" % (_parse_injected_today(match.group(1)), match.group(2), match.group(3), match.group(4) or "00")
-    raise InvalidClock('now must be written YYYY-MM-DD HH:MM:SS, not "%s"' % text)
+        return "{} {}:{}:{}".format(_parse_injected_today(match.group(1)), match.group(2), match.group(3), match.group(4) or "00")
+    raise InvalidClock(f'now must be written YYYY-MM-DD HH:MM:SS, not "{text}"')
 
 
 def _now_of(lookup: LogicLookup) -> Now:
@@ -1031,12 +1049,12 @@ def _calcdate(start: str, offset: PhpValue, unit: str, datatype: str, today: Tod
     total = _days_from_civil(year, month, day) * 86400 + int(clock[0:2]) * 3600 + int(clock[3:5]) * 60 + int(clock[6:8]) + shift
     days, rest = divmod(total, 86400)
     result_year, result_month, result_day = _civil_from_days(days)
-    year_text = ("-%04d" if result_year < 0 else "%04d") % abs(result_year)
-    text = "%s-%02d-%02d" % (year_text, result_month, result_day)
+    year_text = ("-" if result_year < 0 else "") + f"{abs(result_year):04d}"
+    text = f"{year_text}-{result_month:02d}-{result_day:02d}"
     if datatype == "datetime":
-        return "%s %02d:%02d" % (text, rest // 3600, rest % 3600 // 60)
+        return f"{text} {rest // 3600:02d}:{rest % 3600 // 60:02d}"
     if datatype == "datetime_seconds":
-        return "%s %02d:%02d:%02d" % (text, rest // 3600, rest % 3600 // 60, rest % 60)
+        return f"{text} {rest // 3600:02d}:{rest % 3600 // 60:02d}:{rest % 60:02d}"
     return text
 
 
@@ -1578,7 +1596,7 @@ class _EvaluationContext:
         return _now_of(self.lookup)
 
     @functools.cached_property
-    def missing_codes(self) -> frozenset:
+    def missing_codes(self) -> frozenset[str]:
         """The project's missing data codes, when the lookup knows them."""
         supply = getattr(self.lookup, "missing_codes", None)
         return frozenset(supply()) if supply is not None else frozenset()
@@ -1732,7 +1750,7 @@ def _convert_datediff_literals(node: _Call, values: list[PhpValue], context: _Ev
         if date_format and match:
             first, second, year, rest = match.groups()
             day, month = (first, second) if date_format == "dmy" else (second, first)
-            converted[index] = "%s-%s-%s%s" % (year, month, day, rest)
+            converted[index] = f"{year}-{month}-{day}{rest}"
     return converted
 
 
@@ -1846,7 +1864,7 @@ def _piped_text_expression(text: str, events: frozenset | None = None, checkboxe
     def missing_code_labels(reference: str, otherwise: str) -> str:
         """``otherwise``, unless ``reference`` holds a missing data code: then that code's label (piping writes the label)."""
         for code, label in reversed(list((missing_labels or {}).items())):
-            otherwise = "if(hasmissingcode(%s, %s), %s, %s)" % (reference, quote(code), quote(label), otherwise)
+            otherwise = f"if(hasmissingcode({reference}, {quote(code)}), {quote(label)}, {otherwise})"
         return otherwise
 
     def reference_piece(run: str, tokens: list[str]) -> str:
@@ -1855,7 +1873,7 @@ def _piped_text_expression(text: str, events: frozenset | None = None, checkboxe
             if first_event is None:
                 return "unsupported_piping()"
             tokens = [first_event, tokens[1]]   # an unknown event name in piping means the project's first event (checked against REDCap)
-            run = "".join("[%s]" % token for token in tokens)
+            run = "".join(f"[{token}]" for token in tokens)
         raw_code = bool(tokens) and tokens[-1].endswith(":value")
         if raw_code:
             tokens = tokens[:-1] + [tokens[-1][: -len(":value")]]
@@ -1863,21 +1881,21 @@ def _piped_text_expression(text: str, events: frozenset | None = None, checkboxe
         if fields is not None and tokens and "-" not in tokens[-1] and "(" not in tokens[-1] and not tokens[-1].isdigit() and tokens[-1] not in fields:
             return quote(run)
         if choice_labels and not raw_code and name_only in choice_labels and "(" not in name_only:
-            reference = "".join("[%s]" % token for token in tokens)
+            reference = "".join(f"[{token}]" for token in tokens)
             if checkboxes is not None and name_only in checkboxes:   # [cb]: the labels of the boxes that are ticked, joined with ", "
-                parts = ["if(%s = 1, %s, '')" % ("".join("[%s]" % token for token in tokens[:-1]) + "[%s(%s)]" % (name_only, code), quote(label)) for code, label in choice_labels[name_only].items()]
-                return "concat_ws(', ', %s)" % ", ".join(parts)
-            expression = "raw_value(%s)" % reference
+                parts = ["if({} = 1, {}, '')".format("".join(f"[{token}]" for token in tokens[:-1]) + f"[{name_only}({code})]", quote(label)) for code, label in choice_labels[name_only].items()]
+                return "concat_ws(', ', {})".format(", ".join(parts))
+            expression = f"raw_value({reference})"
             for code, label in reversed(list((choice_labels[name_only]).items())):
-                expression = "if(%s = %s, %s, %s)" % (reference, quote(code), quote(label), expression)
+                expression = f"if({reference} = {quote(code)}, {quote(label)}, {expression})"
             return missing_code_labels(reference, expression)
-        reference = "".join("[%s]" % token for token in tokens)
+        reference = "".join(f"[{token}]" for token in tokens)
         if checkboxes is not None and tokens and re.fullmatch(r"[a-z][a-z0-9_]*\([^()]+\)", tokens[-1]) and tokens[-1].split("(")[0] in checkboxes:
-            return "if(%s = 1, 'Checked', 'Unchecked')" % reference
+            return f"if({reference} = 1, 'Checked', 'Unchecked')"
         if missing_labels and not raw_code and fields is not None and tokens[-1] in fields:
-            return missing_code_labels(reference, "raw_value(%s)" % reference)
+            return missing_code_labels(reference, f"raw_value({reference})")
         if tokens and tokens[-1] in (fields or ()) and "-" not in tokens[-1]:
-            return "raw_value(%s)" % reference   # piping writes the value as stored, not as a number
+            return f"raw_value({reference})"   # piping writes the value as stored, not as a number
         return reference
 
     pieces: list[str] = []
@@ -1893,3 +1911,26 @@ def _piped_text_expression(text: str, events: frozenset | None = None, checkboxe
     if end < len(text):
         pieces.append(quote(text[end:]))
     return "concat(" + ", ".join(pieces) + ")"
+
+
+# Public names for the parser and helpers shared with the page and visibility modules.
+Token = _Token
+Parser = _Parser
+Binary = _Binary
+Call = _Call
+Fail = _Fail
+Field = _Field
+Number = _Number
+Smart = _Smart
+Syntax = _Syntax
+Text = _Text
+Unary = _Unary
+deep_recursion = _deep_recursion
+tokenize = _tokenize
+protected_call = _protected_call
+has_unary_plus = _has_unary_plus
+civil_from_days = _civil_from_days
+days_from_civil = _days_from_civil
+parse_injected_now = _parse_injected_now
+parse_injected_today = _parse_injected_today
+piped_text_expression = _piped_text_expression

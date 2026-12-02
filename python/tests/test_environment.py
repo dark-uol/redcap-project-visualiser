@@ -59,8 +59,14 @@ class FormUrl(unittest.TestCase):
         from redcap_display import Engine
 
         piped = load("redcap_env_vectors.json")
-        project = {"forms": [{"id": "demo"}], "formLogic": [], "missingDataCodes": [], "events": [{"id": "baseline_arm_1", "label": "Baseline", "arm": "1", "armName": "Arm 1", "forms": ["demo"]}],
-                   "fields": [{"variable": "id", "type": "text", "form": "demo", "validation": "", "choices": []}, {"variable": "f", "type": "text", "form": "demo", "validation": "", "choices": [], "branching": "[form-url:demo] <> ''"}]}
+        project = {
+            "forms": [{"id": "demo"}], "formLogic": [], "missingDataCodes": [],
+            "events": [{"id": "baseline_arm_1", "label": "Baseline", "arm": "1", "armName": "Arm 1", "forms": ["demo"]}],
+            "fields": [
+                {"variable": "id", "type": "text", "form": "demo", "validation": "", "choices": []},
+                {"variable": "f", "type": "text", "form": "demo", "validation": "", "choices": [], "branching": "[form-url:demo] <> ''"},
+            ],
+        }
         strip = lambda key: piped[key].strip("'")  # noqa: E731
         values = {"": {"[redcap-base-url]": strip("redcap-base-url"), "[redcap-version]": strip("redcap-version"), "[project-id]": piped["project-id"]},
                   "baseline_arm_1": {"[event-id]": piped["event-id"], "id": "r1"}}   # the stored record id: a calculation is made only in an event that holds data
@@ -116,7 +122,7 @@ class OverRealHttp(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            result = environment_from_api("http://127.0.0.1:%d/api/" % server.server_port, "SECRET")
+            result = environment_from_api(f"http://127.0.0.1:{server.server_port}/api/", "SECRET")
         finally:
             server.shutdown()
         self.assertEqual({fields["token"] for fields in seen}, {"SECRET"})

@@ -223,7 +223,7 @@ class OldMetadataIsRefused(unittest.TestCase):
             with self.subTest(missing=key), self.assertRaises(ValueError) as caught:
                 Engine(self.project([field]))
             self.assertIn("old_field", str(caught.exception))
-            self.assertIn("no %s key" % key, str(caught.exception))
+            self.assertIn(f"no {key} key", str(caught.exception))
 
     def test_a_project_given_as_json_text_is_refused_the_same_way(self):
         import json
