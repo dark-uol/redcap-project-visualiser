@@ -21,7 +21,7 @@ import struct
 from dataclasses import dataclass
 from decimal import Context, Decimal, ROUND_HALF_UP
 from typing import Literal, NamedTuple
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from .logic import (
     LogicFieldRef,
@@ -98,16 +98,14 @@ class _JsParser(_Parser):
 
     def _parse_equality(self):
         left = self._parse_relational()
-        while self._is_operator("=", "==", "<>", "!="):
-            operator = self._is_operator("=", "==", "<>", "!=")
+        while (operator := self._is_operator("=", "==", "<>", "!=")):
             self._index += 1
             left = _Binary("<>" if operator == "!=" else ("=" if operator == "==" else operator), left, self._parse_relational())
         return left
 
     def _parse_relational(self):
         left = self._parse_additive()
-        while self._is_operator("<", ">", "<=", ">="):
-            operator = self._is_operator("<", ">", "<=", ">=")
+        while (operator := self._is_operator("<", ">", "<=", ">=")):
             self._index += 1
             left = _Binary(operator, left, self._parse_additive())
         return left
@@ -736,6 +734,12 @@ def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsVal
         date_format = date_format.lower()
     if date_format not in ("mdy", "dmy"):
         date_format = "ymd"
+    if date_format == "mdy":
+        format_key: Literal["ymd", "mdy", "dmy"] = "mdy"
+    elif date_format == "dmy":
+        format_key = "dmy"
+    else:
+        format_key = "ymd"
     signed_flag = False if signed is None else (signed is True or signed == "true" or (isinstance(signed, float) and signed == 1) or signed == "1")
     unit_text = to_text(unit)
     today, now = page.today, page.now
@@ -771,13 +775,13 @@ def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsVal
             else:
                 d1 = d1 + " 00:00:00" if d1 != "" else d1
         if d1_is_now:
-            d1 = now_forms[date_format]
+            d1 = now_forms[format_key]
             if len(d2) == 8:
-                d2 = today_forms[date_format] + " " + d2
+                d2 = today_forms[format_key] + " " + d2
         else:
-            d2 = now_forms[date_format]
+            d2 = now_forms[format_key]
             if len(d1) == 8:
-                d1 = today_forms[date_format] + " " + d1
+                d1 = today_forms[format_key] + " " + d1
     elif colons == 1:
         datatype = "datetime" if "-" in format_check else "time"
     elif colons > 1:
@@ -833,9 +837,9 @@ def _datediff(first: JsValue, second: JsValue, unit: JsValue, date_format: JsVal
             d1 = d1[:10]
     if datatype == "date":
         if d1_is_today:
-            d1 = today_forms[date_format]
+            d1 = today_forms[format_key]
         if d2_is_today:
-            d2 = today_forms[date_format]
+            d2 = today_forms[format_key]
         if "-" not in d1 or "-" not in d2:
             return "NaN"
     if d1 == "" or d2 == "":
@@ -894,20 +898,22 @@ def _datediff_call(node: _Call, page: BrowserPage, evaluate_node: Callable) -> J
     if field_node is not None:
         field = page.fields.get(field_node.ref.name)
         field_format = (field.validation or "")[-3:] if field else ""
-    third_is_boolean = len(arguments) >= 4 and isinstance(arguments[3], _Number)
-    if len(arguments) >= 4 and isinstance(arguments[3], _Number) and arguments[3].value not in (0.0, 1.0):
+    fourth_argument = arguments[3] if len(arguments) >= 4 else None
+    third_is_boolean = isinstance(fourth_argument, _Number)
+    if isinstance(fourth_argument, _Number) and fourth_argument.value not in (0.0, 1.0):
         raise Unknown("datediff fourth argument")
     insert = field_format in ("mdy", "dmy") and (len(arguments) == 3 or third_is_boolean)
     if insert:
         for index in (0, 1):
-            if isinstance(arguments[index], _Text) and _YMD_DATE.fullmatch(arguments[index].value):
-                text = arguments[index].value
+            argument = arguments[index]
+            if isinstance(argument, _Text) and _YMD_DATE.fullmatch(argument.value):
+                text = argument.value
                 year, month, day, rest = text[:4], text[5:7], text[8:10], text[10:]
                 values[index] = (month + "-" + day if field_format == "mdy" else day + "-" + month) + "-" + year + rest
     if len(arguments) == 3:
         date_format, signed = (field_format if insert else None), None
-    elif third_is_boolean:
-        boolean = True if arguments[3].value == 1.0 else False
+    elif isinstance(fourth_argument, _Number):
+        boolean = fourth_argument.value == 1.0
         if insert:
             date_format, signed = field_format, (values[4] if len(arguments) == 5 else boolean)
             if len(arguments) == 5:
@@ -1423,7 +1429,7 @@ class BrowserPage:
     mode: BrowserMode = "branching"
     #: What REDCap's server pipes into the logic for a smart variable before the page runs, as the text it substitutes (``'baseline_arm_1'``,
     #: ``1``, or the token itself when it is not piped). The caller supplies it (as the server's own lookup does for ``logic.py``).
-    smart: dict[str, str] | None = None
+    smart: Mapping[str, str] | None = None
     #: The date ``today`` means (``YYYY-MM-DD``) and ``now`` (``YYYY-MM-DD HH:MM:SS``); the page reads them from the server's clock.
     today: str | None = None
     now: str | None = None

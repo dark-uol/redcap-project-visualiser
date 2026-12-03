@@ -11,7 +11,7 @@ repeating event), the shape ``Context`` takes.
 
 import re
 from typing import Any
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 
 from .browser import BrowserField, BrowserPage, Grouped as _Grouped, checkbox_input_name, evaluate, parse_js_logic, shown, stored
 from .logic import LogicFieldRef, Binary as _Binary, Call as _Call, Field as _Field, Unary as _Unary
@@ -338,7 +338,7 @@ def _other_event_inputs(project: BrowserProject, rows: list[tuple[str, str, str,
     for other, these in event_fields.items():
         if other == event:
             continue
-        data: dict[str, dict[str, Any]] = {}
+        data: dict[str, dict[str | int, Any]] = {}
         complete_names: list[str] = []
         for name in these:
             if not checkbox(name):
@@ -469,18 +469,18 @@ def evaluate_page(project: BrowserProject, page: BrowserPage) -> list[dict[str, 
     return results
 
 
-class _PipedSmartVariables(dict):
+class _PipedSmartVariables(Mapping[str, str]):
     """The piped smart variables of a page, plus the ones that carry an argument and are built from the page: ``[form-url:<instrument>]``,
     which REDCap writes as ``<base url>redcap_v<version>/DataEntry/index.php?pid=..&page=..&id=..&event_id=..&instance=..`` (checked against REDCap)."""
 
     def __init__(self, values: Mapping[str, str], record: str, instance: int | None, form: str = "", in_repeating_event: bool = False) -> None:
-        super().__init__(values)
+        self._values = dict(values)
         self._record, self._instance, self._form, self._in_repeating_event = record, instance, form, in_repeating_event
 
     def _form_url(self, name: str) -> str | None:
         if not name.startswith("form-url:"):
             return None
-        base, version, pid, event_id = (dict.get(self, key, "") for key in ("redcap-base-url", "redcap-version", "project-id", "event-id"))
+        base, version, pid, event_id = (self._values.get(key, "") for key in ("redcap-base-url", "redcap-version", "project-id", "event-id"))
         if not (base and version and pid and event_id):
             return None
 
@@ -493,20 +493,20 @@ class _PipedSmartVariables(dict):
         return f"'{strip(base)}redcap_v{strip(version)}/DataEntry/index.php?pid={pid}&page={target}&id={self._record}&event_id={event_id}&instance={number}'"
 
     def __contains__(self, name: object) -> bool:
-        return dict.__contains__(self, name) or (isinstance(name, str) and self._form_url(name) is not None)
+        return name in self._values or (isinstance(name, str) and self._form_url(name) is not None)
 
     def __getitem__(self, name: str) -> str:
-        if not dict.__contains__(self, name):
+        if name not in self._values:
             built = self._form_url(name)
             if built is not None:
                 return built
-        return dict.__getitem__(self, name)
+        return self._values[name]
 
-    def get(self, name: str, default: Any = None) -> Any:
-        if dict.__contains__(self, name):
-            return dict.get(self, name, default)
-        built = self._form_url(name) if isinstance(name, str) else None
-        return built if built is not None else default
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
 
 
 #: the environment smart variables REDCap pipes as numbers; every other one is text, quoted

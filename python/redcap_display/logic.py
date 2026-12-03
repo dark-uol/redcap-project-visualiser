@@ -18,7 +18,7 @@ import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Literal, Protocol, TypeGuard, cast
 from collections.abc import Callable, Iterable, Iterator
 
 LogicValue = str | int | float | bool | None
@@ -231,7 +231,17 @@ _INSTANCE_NUMBER = re.compile(r"[0-9]+")
 _OPERATORS = ["<>", "!=", "<=", ">=", "==", "&&", "||", "=", "<", ">", "+", "-", "*", "/", "^", "!"]
 
 # A token is a tuple: (type, value). Types: number, string, field, smart, word, operator, open, close, comma.
-_Token = tuple[str, str | LogicFieldRef]
+type _Token = (
+    tuple[Literal["number"], int | float]
+    | tuple[Literal["string"], str]
+    | tuple[Literal["field"], LogicFieldRef]
+    | tuple[Literal["smart"], str]
+    | tuple[Literal["word"], str]
+    | tuple[Literal["operator"], str]
+    | tuple[Literal["open"], None]
+    | tuple[Literal["close"], None]
+    | tuple[Literal["comma"], None]
+)
 
 
 def _read_bracket(text: str, position: int):
@@ -499,23 +509,23 @@ class _Parser:
         if token is None:
             raise LogicSyntaxError("unexpected end")
         self._index += 1
-        kind, value = token
-        if kind == "number":
-            return _Number(value)
-        if kind == "string":
-            return _Text(value)
-        if kind == "field":
-            return _Field(value)
-        if kind == "smart":
-            return _Smart(value)
-        if kind == "open":
+        if token[0] == "number":
+            return _Number(token[1])
+        if token[0] == "string":
+            return _Text(token[1])
+        if token[0] == "field":
+            return _Field(token[1])
+        if token[0] == "smart":
+            return _Smart(token[1])
+        if token[0] == "open":
             inner = self._parse_or()
             following = self._peek()
             if following is None or following[0] != "close":
                 raise LogicSyntaxError("expected )")
             self._index += 1
             return inner
-        if kind == "word":
+        if token[0] == "word":
+            value = token[1]
             following = self._peek()
             if following is None or following[0] != "open":
                 lowered = value.lower()
@@ -610,7 +620,7 @@ class PhpError(Exception):
     """What PHP would throw (TypeError, DivisionByZeroError, ...): REDCap catches it and the whole logic reads ``false``."""
 
 
-def _is_number(value: object) -> bool:
+def _is_number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
@@ -618,7 +628,7 @@ def _is_nan(value: object) -> bool:
     return isinstance(value, float) and value != value
 
 
-def php_is_numeric(value: object) -> bool:
+def php_is_numeric(value: object) -> TypeGuard[str | int | float]:
     if _is_number(value):
         return True
     return isinstance(value, str) and _NUMERIC_TEXT.fullmatch(value) is not None
@@ -712,26 +722,34 @@ def chk_null(value: str) -> int | float:
         return 0
     if value == "" or value == "NaN" or not php_is_numeric(value):
         return math.nan
-    return php_number(value)
+    return php_number(cast(str, value))
 
 
 def _compare(operator: str, left: PhpValue, right: PhpValue) -> bool:
     """PHP 8 loose comparison. NaN is unordered: every comparison is false except ``<>``."""
+    left_value: Any
+    right_value: Any
     if isinstance(left, bool) or isinstance(right, bool):
-        left_value: object = php_truth(left)
-        right_value: object = php_truth(right)
+        left_value = php_truth(left)
+        right_value = php_truth(right)
     elif _is_nan(left) or _is_nan(right):
         return operator == "<>"
     elif _is_number(left) and _is_number(right):
         left_value, right_value = left, right
-    elif _is_number(left) or _is_number(right):
-        number, text = (left, right) if _is_number(left) else (right, left)
+    elif _is_number(left) and isinstance(right, str):
+        number, text = left, right
         if php_is_numeric(text):
-            left_value, right_value = (number, php_number(text)) if _is_number(left) else (php_number(text), number)  # type: ignore[arg-type]
+            left_value, right_value = number, php_number(cast(str, text))
         else:
-            left_value, right_value = (php_to_text(number), text) if _is_number(left) else (text, php_to_text(number))  # type: ignore[arg-type]
-    elif php_is_numeric(left) and php_is_numeric(right):
-        left_value, right_value = php_number(left), php_number(right)  # type: ignore[arg-type]
+            left_value, right_value = php_to_text(number), text
+    elif isinstance(left, str) and _is_number(right):
+        number, text = right, left
+        if php_is_numeric(text):
+            left_value, right_value = php_number(cast(str, text)), number
+        else:
+            left_value, right_value = text, php_to_text(number)
+    elif isinstance(left, str) and isinstance(right, str) and php_is_numeric(left) and php_is_numeric(right):
+        left_value, right_value = php_number(cast(str, left)), php_number(cast(str, right))
     else:
         left_value, right_value = left, right
     if operator == "=":
@@ -739,12 +757,12 @@ def _compare(operator: str, left: PhpValue, right: PhpValue) -> bool:
     if operator == "<>":
         return left_value != right_value
     if operator == "<":
-        return left_value < right_value  # type: ignore[operator]
+        return cast(Any, left_value) < cast(Any, right_value)
     if operator == ">":
-        return left_value > right_value  # type: ignore[operator]
+        return cast(Any, left_value) > cast(Any, right_value)
     if operator == "<=":
-        return left_value <= right_value  # type: ignore[operator]
-    return left_value >= right_value  # type: ignore[operator]
+        return cast(Any, left_value) <= cast(Any, right_value)
+    return cast(Any, left_value) >= cast(Any, right_value)
 
 
 def _compare_null_safe(operator: str, left: PhpValue, right: PhpValue) -> bool:
@@ -777,11 +795,11 @@ def _power_of_ten(exponent: int | float) -> float:
         return math.inf
 
 
-def php_is_integer(value: object) -> bool:
+def php_is_integer(value: object) -> TypeGuard[str | int | float]:
     """REDCap's ``isinteger``: an integer written without leading zeros."""
     if value is None or value == "" or isinstance(value, bool):
         return False
-    text = _php_trim(value if isinstance(value, str) else php_to_text(value))
+    text = _php_trim(value if isinstance(value, str) else php_to_text(cast(PhpValue, value)))
     if not _INTEGER_SHAPE.fullmatch(text):
         return False
     digits = text.lstrip("+-")
@@ -790,9 +808,16 @@ def php_is_integer(value: object) -> bool:
 
 def php_is_number_function(value: object) -> bool:
     """REDCap's ``isnumber``."""
-    text = _php_trim(php_to_text(value) if not isinstance(value, str) else value) if value is not None else ""
+    if value is None:
+        text = ""
+    elif isinstance(value, str):
+        text = value
+    else:
+        text = php_to_text(cast(PhpValue, value))
+    text = _php_trim(text)
     if not php_is_numeric(text):
         return False
+    text = cast(str, text)
     unsigned = text[1:] if text[:1] in "+-" else text
     if len(unsigned) > 1 and unsigned[0] == "0" and "." not in unsigned:
         return False
@@ -987,7 +1012,7 @@ def _datediff(first_date: str, second_date: str, unit: str, signed: PhpValue, si
     return _scale_seconds(seconds if is_signed else abs(seconds), unit, datatype)
 
 
-def _scale_seconds(seconds: int, unit: str, datatype: str) -> PhpValue:
+def _scale_seconds(seconds: int | float, unit: str, datatype: str) -> PhpValue:
     if unit == "s":
         return seconds
     if unit == "m":
@@ -1038,7 +1063,7 @@ def _calcdate(start: str, offset: PhpValue, unit: str, datatype: str, today: Tod
         raise PhpError("not a date") from None
     if not (1 <= year <= 9999 and 1 <= month <= 12 and 1 <= day <= calendar.monthrange(year, month)[1]):
         raise PhpError("not a date")
-    seconds = float(php_to_number(offset)) * _UNIT_SECONDS[unit]  # type: ignore[arg-type]
+    seconds = float(php_to_number(offset)) * _UNIT_SECONDS[unit]
     if not math.isfinite(seconds):
         return math.nan
     with decimal.localcontext() as exact:
@@ -1058,20 +1083,20 @@ def _calcdate(start: str, offset: PhpValue, unit: str, datatype: str, today: Tod
     return text
 
 
-def _numeric_arguments(args: list[PhpValue]) -> list[PhpValue]:
+def _numeric_arguments(args: list[PhpValue]) -> list[str]:
     """The arguments of sum, min, mean ...: trimmed text, and only what is numeric (blank, NaN and words are left out)."""
-    found: list[PhpValue] = []
+    found: list[str] = []
     for value in args:
         text = _php_trim(php_to_text(value))
         if php_is_numeric(text):
-            found.append(text)
+            found.append(cast(str, text))
     return found
 
 
-def _php_sum(numbers: list[PhpValue]) -> int | float:
+def _php_sum(numbers: list[str]) -> int | float:
     total: int | float = 0
     for number in numbers:
-        total = _fit_integer(total + php_number(number))  # type: ignore[arg-type]
+        total = _fit_integer(total + php_number(number))
     return total
 
 
@@ -1083,11 +1108,11 @@ def _divide_php(numerator: int | float, denominator: int | float) -> int | float
     return _fit_integer(result)
 
 
-def _php_round(value: PhpValue, digits: PhpValue) -> PhpValue:
+def _php_round(value: PhpValue | None, digits: PhpValue) -> PhpValue:
     if value is None or value == "" or not php_is_integer(digits) or not php_is_numeric(value):
         return math.nan
     number = php_number(value) if isinstance(value, str) else value
-    return _round_half_away(float(number), int(php_number(digits) if isinstance(digits, str) else digits))  # type: ignore[arg-type]
+    return _round_half_away(float(number), int(php_number(digits) if isinstance(digits, str) else digits))
 
 
 def _no_clock() -> str:
@@ -1104,15 +1129,15 @@ def _number_at(args: list[PhpValue], index: int) -> int | float:
     return php_to_number(args[index])
 
 
-def _call_round(args, today, codes, now):
-    return _php_round(args[0] if args else None, args[1] if len(args) > 1 else 0)  # type: ignore[arg-type]
+def _call_round(args: list[PhpValue], today, codes, now):
+    return _php_round(args[0] if args else None, args[1] if len(args) > 1 else 0)
 
 
 def _round_directed(args: list[PhpValue], rounder: Callable[[float], int]) -> PhpValue:
     number, digits = (args[0] if args else None), (args[1] if len(args) > 1 else 0)
     if number is None or number == "" or not php_is_integer(digits) or not php_is_numeric(number):
         return math.nan
-    factor = _power_of_ten(-1 * php_to_number(digits))  # type: ignore[operator]
+    factor = _power_of_ten(-1 * php_to_number(digits))
     scaled = _divide(float(php_to_number(number)), factor)
     if not math.isfinite(scaled):
         return scaled
@@ -1141,7 +1166,7 @@ def _extreme(args: list[PhpValue], chooser: Callable) -> PhpValue:
     found = _numeric_arguments(args)
     if not found:
         return math.nan
-    return chooser(found, key=lambda item: php_number(item))  # type: ignore[arg-type]
+    return chooser(found, key=lambda item: php_number(item))
 
 
 def _call_min(args, today, codes, now):
@@ -1166,7 +1191,7 @@ def _call_median(args, today, codes, now):
     found = _numeric_arguments(args)
     if not found:
         return math.nan
-    ordered = sorted(php_number(item) for item in found)  # type: ignore[arg-type]
+    ordered = sorted(php_number(item) for item in found)
     middle = len(ordered) // 2
     return (ordered[middle] + ordered[middle - 1]) / 2 if len(ordered) % 2 == 0 else ordered[middle]
 
@@ -1175,7 +1200,7 @@ def _call_stdev(args, today, codes, now):
     found = _numeric_arguments(args)
     if len(found) <= 1:
         return math.nan
-    numbers = [float(php_number(item)) for item in found]  # type: ignore[arg-type]
+    numbers = [float(php_number(item)) for item in found]
     mean = sum(numbers) / len(numbers)
     return math.sqrt(sum((item - mean) ** 2 for item in numbers) / (len(numbers) - 1))
 
@@ -1234,27 +1259,27 @@ def _call_length(args, today, codes, now):
     return len(_bytes_of(_text_at(args, 0)))
 
 
-def _call_left(args, today, codes, now):
+def _call_left(args: list[PhpValue], today, codes, now):
     raw = _bytes_of(_text_at(args, 0))   # substr works on bytes, and may cut a multibyte character in two
     count = args[1] if len(args) > 1 else None
-    return "" if not php_is_integer(count) or php_to_number(count) < 1 else _text_of(raw[: int(php_to_number(count))])  # type: ignore[arg-type]
+    return "" if not php_is_integer(count) or php_to_number(count) < 1 else _text_of(raw[: int(php_to_number(count))])
 
 
-def _call_right(args, today, codes, now):
+def _call_right(args: list[PhpValue], today, codes, now):
     raw = _bytes_of(_text_at(args, 0))
     count = args[1] if len(args) > 1 else None
-    if not php_is_integer(count) or php_to_number(count) < 1 or php_to_number(count) > len(raw):  # type: ignore[arg-type]
+    if not php_is_integer(count) or php_to_number(count) < 1 or php_to_number(count) > len(raw):
         return ""
-    return _text_of(raw[len(raw) - int(php_to_number(count)) :])  # type: ignore[arg-type]
+    return _text_of(raw[len(raw) - int(php_to_number(count)) :])
 
 
-def _call_mid(args, today, codes, now):
+def _call_mid(args: list[PhpValue], today, codes, now):
     raw = _bytes_of(_text_at(args, 0))
     start, count = (args[1] if len(args) > 1 else None), (args[2] if len(args) > 2 else None)
-    if not php_is_integer(start) or php_to_number(start) < 1 or not php_is_integer(count) or php_to_number(count) < 1:  # type: ignore[arg-type]
+    if not php_is_integer(start) or php_to_number(start) < 1 or not php_is_integer(count) or php_to_number(count) < 1:
         return ""
-    begin = int(php_to_number(start)) - 1  # type: ignore[arg-type]
-    return _text_of(raw[begin : begin + int(php_to_number(count))])  # type: ignore[arg-type]
+    begin = int(php_to_number(start)) - 1
+    return _text_of(raw[begin : begin + int(php_to_number(count))])
 
 
 def _call_concat(args, today, codes, now):
@@ -1298,7 +1323,7 @@ def _date_part(args: list[PhpValue], today: Today, name: str) -> PhpValue:
         return math.nan
     limit = {"year": (1, 9999), "month": (1, 12), "day": (1, 31)}[name]
     part = parts[index]
-    return part if php_is_numeric(part) and php_is_integer(php_number(part)) and limit[0] <= _php_int(part) <= limit[1] else math.nan
+    return part if php_is_numeric(part) and php_is_integer(php_number(cast(str, part))) and limit[0] <= _php_int(cast(str, part)) <= limit[1] else math.nan
 
 
 def _call_year(args, today, codes, now):
@@ -1316,7 +1341,7 @@ def _call_day(args, today, codes, now):
 def _call_mod(args, today, codes, now):
     if len(args) != 2 or not php_is_integer(args[0]) or not php_is_integer(args[1]):
         return math.nan
-    dividend, divisor = int(php_to_number(args[0])), int(php_to_number(args[1]))  # type: ignore[arg-type]
+    dividend, divisor = int(php_to_number(args[0])), int(php_to_number(args[1]))
     if divisor == 0:
         return math.nan
     remainder = abs(dividend) % abs(divisor)
@@ -1473,7 +1498,7 @@ def _text_of(raw: bytes) -> str:
     return raw.decode("utf-8", "surrogateescape")
 
 
-def _has_stray_bytes(text: str) -> bool:
+def _has_stray_bytes(text: object) -> bool:
     return isinstance(text, str) and any("\udc80" <= character <= "\udcff" for character in text)
 
 
@@ -1716,6 +1741,7 @@ def _evaluate_node(node: LogicExpression, context: _EvaluationContext):
             return None
         if any(value is None for value in values):
             return None
+        values = cast(list[PhpValue], values)
         values = _convert_datediff_literals(node, values, context)
         try:
             return _evaluate_call(node.name, values, context.today, context.missing_codes, context.now)

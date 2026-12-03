@@ -12,11 +12,8 @@ if git diff --cached --name-only | grep -q '^python/'; then
   }
   echo "pre-commit: ruff"
   (cd python && uvx ruff@0.17.6 check .)
-  # Only the modules already typed against wire.py; widen as the rest gets clean.
   echo "pre-commit: ty"
-  (cd python && uvx ty@1.0.0 check \
-    redcap_display/wire.py redcap_display/engine.py redcap_display/queries.py \
-    redcap_display/graph.py redcap_display/odm.py redcap_display/visibility.py)
+  (cd python && uvx ty@1.0.0 check redcap_display)
 fi
 
 if git diff --cached --name-only | grep -q '^\.github/workflows/'; then
